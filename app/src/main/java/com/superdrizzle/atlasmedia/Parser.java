@@ -116,7 +116,7 @@ public final class Parser {
 
     /** Folder kind guess from its name/path (for poster lookup). */
     public static Kind folderKind(String name, String parentPath, boolean adultEnabled) {
-        String all = ((parentPath == null ? "" : parentPath) + "/" + (name == null ? "")).toLowerCase(Locale.ROOT);
+        String all = ((parentPath == null ? "" : parentPath) + "/" + (name == null ? "" : name)).toLowerCase(Locale.ROOT);
         if (adultEnabled && all.matches(".*\\b(adult|xxx|18\\+|nsfw|porn|erotic)\\b.*")) return Kind.ADULT;
         if (all.matches(".*\\b(music|albums?|songs?|mp3|flac)\\b.*")) return Kind.MUSIC;
         if (all.matches(".*\\b(tv|shows?|series|episodes?)\\b.*")) return Kind.TV;
