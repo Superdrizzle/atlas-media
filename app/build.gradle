@@ -1,0 +1,20 @@
+plugins { id "com.android.application" }
+android {
+    namespace "com.superdrizzle.atlasmedia"
+    compileSdk 35
+    defaultConfig {
+        applicationId "com.superdrizzle.atlasmedia"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+    }
+    buildTypes { release { minifyEnabled false } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    packaging { resources { excludes += ["META-INF/*"] } }
+}
+dependencies {
+    // SMB2/3 client (jcifs-ng). No other runtime deps: UI, JSON, HTTP, playback are platform APIs.
+    implementation "eu.agno3.jcifs:jcifs-ng:2.1.10"
+    testImplementation "junit:junit:4.13.2"
+}

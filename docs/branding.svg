@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400">
+  <rect width="1200" height="400" fill="#050E24"/>
+  <circle cx="200" cy="200" r="120" fill="none" stroke="#00D9FF" stroke-width="5"/>
+  <path d="M90 285 C170 345 300 330 330 245" fill="none" stroke="#00D9FF" stroke-width="5"/>
+  <rect x="150" y="130" width="34" height="140" rx="6" fill="#00D9FF"/>
+  <rect x="192" y="112" width="38" height="158" rx="6" fill="#FFFFFF"/>
+  <rect x="238" y="140" width="30" height="130" rx="6" fill="#7DEBFF"/>
+  <path d="M200 175 L228 192 L200 209 Z" fill="#050E24"/>
+  <circle cx="312" cy="105" r="10" fill="#FFFFFF"/>
+  <text x="400" y="185" font-family="sans-serif" font-size="72" font-weight="bold" fill="#F2F7FF">ATLAS MEDIA</text>
+  <text x="404" y="240" font-family="sans-serif" font-size="34" fill="#00D9FF">Scan your share, see your library.</text>
+  <text x="404" y="292" font-family="sans-serif" font-size="24" fill="#9FB6D8">Orbital Scanning Systems</text>
+</svg>
