@@ -22,8 +22,8 @@ public final class Meta {
     private Meta() {}
 
     public static final class Info {
-        public String title = "", year = "", overview = "", posterUrl = "", genres = "",
-                rating = "", source = "", extra = "";
+        public String title = "", year = "", overview = "", posterUrl = "", backdropUrl = "",
+                genres = "", rating = "", source = "", extra = "";
         public boolean found() { return !posterUrl.isEmpty() || !overview.isEmpty(); }
     }
 
@@ -158,6 +158,8 @@ public final class Meta {
         if (!o.isNull("vote_average")) inf.rating = String.valueOf(o.optDouble("vote_average"));
         String poster = o.optString("poster_path", "");
         if (!poster.isEmpty() && !"null".equals(poster)) inf.posterUrl = "https://image.tmdb.org/t/p/w500" + poster;
+        String backdrop = o.optString("backdrop_path", "");
+        if (!backdrop.isEmpty() && !"null".equals(backdrop)) inf.backdropUrl = "https://image.tmdb.org/t/p/w1280" + backdrop;
         inf.source = "TMDB";
         return inf;
     }
@@ -198,6 +200,7 @@ public final class Meta {
         inf.year = date.length() >= 4 ? date.substring(0, 4) : "";
         inf.overview = o.optString("description", "");
         inf.posterUrl = o.optString("image", o.optString("poster", ""));
+        inf.backdropUrl = o.optString("background", o.optString("backdrop", ""));
         JSONObject site = o.optJSONObject("site");
         if (site != null) inf.extra = site.optString("name", "");
         JSONArray perf = o.optJSONArray("performers");
@@ -213,6 +216,29 @@ public final class Meta {
         }
         inf.source = "ThePornDB";
         return inf;
+    }
+
+    // ---- JSON (saved on the SMB share by ShareMeta, never on device) ----
+
+    public static JSONObject infoToJson(Info i) throws Exception {
+        JSONObject o = new JSONObject();
+        if (i == null) return o;
+        o.put("title", i.title); o.put("year", i.year); o.put("overview", i.overview);
+        o.put("posterUrl", i.posterUrl); o.put("backdropUrl", i.backdropUrl);
+        o.put("genres", i.genres); o.put("rating", i.rating);
+        o.put("source", i.source); o.put("extra", i.extra);
+        return o;
+    }
+
+    public static Info infoFromJson(JSONObject o) {
+        Info i = new Info();
+        if (o == null) return i;
+        i.title = o.optString("title"); i.year = o.optString("year");
+        i.overview = o.optString("overview"); i.posterUrl = o.optString("posterUrl");
+        i.backdropUrl = o.optString("backdropUrl"); i.genres = o.optString("genres");
+        i.rating = o.optString("rating"); i.source = o.optString("source");
+        i.extra = o.optString("extra");
+        return i;
     }
 
     // ---- http helpers ----

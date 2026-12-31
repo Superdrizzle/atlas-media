@@ -1,7 +1,9 @@
 package com.superdrizzle.atlasmedia;
 
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -35,6 +37,10 @@ public final class Smb {
         public long size, modified;
         public Parser.Parsed parsed;
         public Meta.Info meta;
+        // Share-saved artwork/metadata state (transient in memory; files live on the SMB share).
+        public String shareImageFile = "", shareBackdropFile = "";
+        public boolean shareMetaLoaded = false, shareMetaFetched = false;
+        public long resumeMs = 0;
         public String posterKey() { return url; }
     }
 
@@ -126,6 +132,65 @@ public final class Smb {
             for (Entry k : kids) if (!k.dir && (Parser.isVideo(k.name) || Parser.isAudio(k.name))) return k;
         } catch (Exception ignored) {}
         return null;
+    }
+
+    /** URL for a share-relative path such as .atlas-media/metadata/<key>.json. */
+    public String shareUrl(String relPath) {
+        return rootUrl() + encodePath(relPath.replaceAll("^/+", ""));
+    }
+
+    public boolean existsUrl(String url) {
+        try (SmbFile f = new SmbFile(url, ctx)) { return f.exists(); }
+        catch (Exception e) { return false; }
+    }
+
+    public byte[] readBytes(String url, int maxBytes) throws IOException {
+        try (SmbFile f = new SmbFile(url, ctx); InputStream in = f.getInputStream()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                if (out.size() + n > maxBytes) throw new IOException("File too large: " + url);
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    /** Create every directory in a share-relative path. Throws on read-only shares. */
+    public void mkdirsShare(String relDir) throws IOException {
+        String[] parts = relDir.replaceAll("^/+|/+$", "").split("/");
+        String cur = "";
+        for (String part : parts) {
+            if (part.isEmpty()) continue;
+            cur = cur.isEmpty() ? part : cur + "/" + part;
+            try (SmbFile f = new SmbFile(shareUrl(cur) + "/", ctx)) {
+                if (!f.exists()) f.mkdir();
+                else if (!f.isDirectory()) throw new IOException("Not a directory: " + cur);
+            }
+        }
+    }
+
+    /**
+     * Write bytes to a share-relative path via a temp file + rename, so a dropped
+     * connection never leaves a half-written poster/JSON behind.
+     */
+    public void writeShareBytes(String relPath, byte[] data) throws IOException {
+        int slash = relPath.lastIndexOf('/');
+        if (slash > 0) mkdirsShare(relPath.substring(0, slash));
+        String tmpRel = relPath + ".tmp-" + Thread.currentThread().getId();
+        SmbFile tmp = new SmbFile(shareUrl(tmpRel), ctx);
+        try {
+            try (OutputStream out = tmp.getOutputStream()) { out.write(data); }
+            SmbFile dest = new SmbFile(shareUrl(relPath), ctx);
+            try {
+                if (dest.exists()) dest.delete();
+                tmp.renameTo(dest);
+            } finally { dest.close(); }
+        } finally {
+            try { if (tmp.exists()) tmp.delete(); } catch (Exception ignored) {}
+            tmp.close();
+        }
     }
 
     public InputStream openStream(String url) throws IOException {

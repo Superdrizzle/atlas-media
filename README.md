@@ -35,7 +35,17 @@ folders as poster collages.
   on-device proxy (nothing downloaded), resume where you left off,
   external-player option for formats Android can't decode (e.g. some MKV/HEVC).
 - **In-app update check** against GitHub releases.
-- Poster/metadata caching with one-tap clear in Settings.
+- **Metadata lives on the share, not the device** — posters, backdrops,
+  album art, thumbnails, per-item metadata JSON and resume positions are
+  downloaded/saved to `.atlas-media/` at the share root
+  (`metadata/`, `posters/`, `backdrops/`, `album-art/`, `thumbnails/`,
+  keyed by a hash of the share-relative path) and loaded from there first,
+  so every device sees the same library. Adult metadata uses the same
+  layout. The device keeps only a transient in-memory image cache; the old
+  on-device cache is cleared on upgrade. Settings toggle (default on) can
+  turn share-saving off (session-only). A read-only share shows one clear
+  message and keeps posters for the session only — nothing falls back to
+  device storage.
 
 ## Install
 
@@ -49,6 +59,15 @@ Filenames are parsed (`The.Matrix.1999.2160p.BluRay.x265.mkv` → *The Matrix*, 
 then matched against the sources above. Embedded tags/art win for music.
 Adult content is only treated as adult when the Adult toggle is on and the
 path looks like an adult library (`Adult/`, `XXX/`, `NSFW/`…).
+
+## Where metadata is saved
+
+On the SMB share itself, under `.atlas-media/` at the share root — never in
+the app's device cache. Each item/folder gets one JSON file in
+`.atlas-media/metadata/`; downloaded posters go to `posters/`, backdrops to
+`backdrops/`, music covers to `album-art/`, and photo thumbnails / video
+frames / folder collages to `thumbnails/`. Writes use a temp file + rename.
+Delete `.atlas-media/` on the share to wipe all saved metadata.
 
 ## Build
 

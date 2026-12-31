@@ -39,9 +39,8 @@ import android.widget.VideoView;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -78,6 +77,7 @@ public class MainActivity extends Activity {
     String curUrl = "", curPath = "", filter = "All";
     final List<String[]> stack = new ArrayList<>(); // {url,path}
     boolean adultUnlocked = false;
+    boolean shareWriteWarned = false; // one clear read-only message per connection
     MediaPlayer audioPlayer;
     VideoView videoView;
     Smb.Entry playingEntry;
@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         store = new Store(this);
+        clearLegacyDeviceCache(); // metadata/posters belong on the share, not the device
         root = new FrameLayout(this);
         root.setBackgroundColor(NAVY);
         setContentView(root);
@@ -205,6 +206,8 @@ public class MainActivity extends Activity {
                     onUi(() -> {
                         spin.setVisibility(View.GONE);
                         smb = s;
+                        shareWriteWarned = false;
+                        clearLegacyDeviceCache();
                         store.saveShare(c);
                         stack.clear();
                         curUrl = s.rootUrl(); curPath = "";
@@ -504,28 +507,76 @@ public class MainActivity extends Activity {
 
     Bitmap fetchPoster(Smb.Entry e) {
         try {
-            File cache = new File(getCacheDir(), "poster_" + Integer.toHexString(e.url.hashCode()) + ".jpg");
-            if (cache.exists() && cache.length() > 0) {
-                Bitmap b = BitmapFactory.decodeFile(cache.getPath());
-                if (b != null) return b;
+            // 1) SMB first: artwork + metadata saved on the share by any device.
+            if (store.saveToShare()) {
+                ShareMeta.load(smb, e);
+                byte[] saved = ShareMeta.loadImage(smb, e.shareImageFile);
+                if (saved != null) {
+                    Bitmap b = BitmapFactory.decodeByteArray(saved, 0, saved.length);
+                    if (b != null) {
+                        if (e.meta != null && !e.meta.backdropUrl.isEmpty()
+                                && e.shareBackdropFile.isEmpty() && store.metadataEnabled())
+                            downloadAndSaveToShare(e, e.meta.backdropUrl, true);
+                        return scaleDown(b, 600);
+                    }
+                }
             }
+            // 2) Generate/fetch, then save the picture + JSON back to the share.
             Bitmap b = null;
-            if (e.dir) b = folderArt(e);
-            else if (Parser.isImage(e.name)) b = smbBitmap(e.url, 600);
+            boolean thumbnail = false;
+            if (e.dir) { b = folderArt(e); thumbnail = e.meta == null; }
+            else if (Parser.isImage(e.name)) { b = smbBitmap(e.url, 600); thumbnail = true; }
             else if (Parser.isAudio(e.name)) {
                 b = embeddedArt(e);
                 if (b == null) b = metaPoster(e);
             } else if (Parser.isVideo(e.name)) {
                 b = metaPoster(e);
-                if (b == null) b = videoFrame(e);
+                if (b == null) { b = videoFrame(e); thumbnail = true; }
             }
-            if (b != null) {
-                try (FileOutputStream out = new FileOutputStream(cache)) {
-                    b.compress(Bitmap.CompressFormat.JPEG, 85, out);
-                } catch (Exception ignored) {}
-            }
+            if (b != null) saveArtworkToShare(e, b, thumbnail);
             return b;
         } catch (Exception ex) { return null; }
+    }
+
+    /** Save artwork (JPEG) + metadata JSON to .atlas-media/ on the share. */
+    void saveArtworkToShare(Smb.Entry e, Bitmap b, boolean thumbnail) {
+        if (!store.saveToShare() || smb == null) return;
+        // Internet posters are saved as their original downloaded bytes in
+        // metaPoster(); here we save generated/embedded/folder/photo art.
+        if (!e.shareImageFile.isEmpty()
+                && ShareMeta.loadImage(smb, e.shareImageFile) != null) {
+            ShareMeta.save(smb, e);
+            return;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (!b.compress(Bitmap.CompressFormat.JPEG, 88, out)) return;
+        String rel = ShareMeta.artFile(e, thumbnail, "jpg");
+        if (ShareMeta.saveImage(smb, rel, out.toByteArray())) {
+            e.shareImageFile = rel;
+            if (!ShareMeta.save(smb, e)) warnReadOnlyOnce();
+        } else {
+            warnReadOnlyOnce();
+        }
+    }
+
+    void warnReadOnlyOnce() {
+        if (shareWriteWarned) return;
+        shareWriteWarned = true;
+        onUi(() -> toast("This share is read-only, so Atlas Media can't save metadata "
+                + "to .atlas-media/ on it. Posters show for this session only — "
+                + "nothing is saved on your device. Make the share writable to keep them."));
+    }
+
+    /** Migration: delete the old on-device poster/metadata cache (v1.0.0). */
+    void clearLegacyDeviceCache() {
+        bg(() -> {
+            File[] files = getCacheDir().listFiles();
+            if (files == null) return;
+            for (File f : files) {
+                String n = f.getName();
+                if (n.startsWith("poster_") || n.startsWith("meta_")) f.delete();
+            }
+        });
     }
 
     Bitmap folderArt(Smb.Entry e) {
@@ -577,48 +628,64 @@ public class MainActivity extends Activity {
     Bitmap metaPoster(Smb.Entry e) {
         if (!store.metadataEnabled()) return null;
         ensureMeta(e);
-        if (e.meta != null && !e.meta.posterUrl.isEmpty()) return downloadBitmap(e.meta.posterUrl, 600);
-        return null;
+        if (e.meta == null) return null;
+        Bitmap poster = downloadAndSaveToShare(e, e.meta.posterUrl, false);
+        if (!e.meta.backdropUrl.isEmpty() && e.shareBackdropFile.isEmpty())
+            downloadAndSaveToShare(e, e.meta.backdropUrl, true);
+        return poster;
+    }
+
+    /**
+     * Download a poster/backdrop picture and save the original bytes to
+     * .atlas-media/posters|album-art|backdrops/ on the share, then update
+     * the item JSON. Returns the decoded bitmap for display either way.
+     */
+    Bitmap downloadAndSaveToShare(Smb.Entry e, String url, boolean backdrop) {
+        if (url == null || url.isEmpty()) return null;
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(10000); c.setReadTimeout(20000);
+            c.setRequestProperty("User-Agent", "AtlasMedia/1.0");
+            if (c.getResponseCode() != 200) return null;
+            byte[] data;
+            try (InputStream in = c.getInputStream()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    if (out.size() + n > 24 * 1024 * 1024) return null;
+                    out.write(buf, 0, n);
+                }
+                data = out.toByteArray();
+            }
+            if (store.saveToShare() && smb != null) {
+                String ext = ShareMeta.imageExt(url, c.getContentType());
+                String rel = backdrop ? ShareMeta.backdropFile(e, ext)
+                        : ShareMeta.artFile(e, false, ext);
+                if (ShareMeta.saveImage(smb, rel, data)) {
+                    if (backdrop) e.shareBackdropFile = rel; else e.shareImageFile = rel;
+                    if (!ShareMeta.save(smb, e)) warnReadOnlyOnce();
+                } else {
+                    warnReadOnlyOnce();
+                }
+            }
+            Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length);
+            return b == null ? null : scaleDown(b, backdrop ? 1280 : 600);
+        } catch (Exception ex) { return null; }
     }
 
     void ensureMeta(Smb.Entry e) {
-        if (e.meta != null) return;
-        File cache = new File(getCacheDir(), "meta_" + Integer.toHexString(e.url.hashCode()) + ".json");
-        try {
-            if (cache.exists()) {
-                byte[] data = new byte[(int) cache.length()];
-                try (FileInputStream in = new FileInputStream(cache)) { int r = in.read(data); }
-                JSONObject o = new JSONObject(new String(data, "UTF-8"));
-                Meta.Info i = new Meta.Info();
-                i.title = o.optString("title"); i.year = o.optString("year");
-                i.overview = o.optString("overview"); i.posterUrl = o.optString("posterUrl");
-                i.genres = o.optString("genres"); i.rating = o.optString("rating");
-                i.source = o.optString("source"); i.extra = o.optString("extra");
-                e.meta = i;
-                return;
-            }
-        } catch (Exception ignored) {}
+        if (e.shareMetaFetched && e.meta != null) return;
+        // SMB first: metadata saved on the share wins, no internet needed.
+        if (store.saveToShare()) {
+            ShareMeta.load(smb, e);
+            if (e.shareMetaFetched) return;
+        }
+        if (!store.metadataEnabled()) return;
         e.meta = Meta.fetch(e.parsed, store.keys());
-        try {
-            JSONObject o = new JSONObject();
-            o.put("title", e.meta.title); o.put("year", e.meta.year); o.put("overview", e.meta.overview);
-            o.put("posterUrl", e.meta.posterUrl); o.put("genres", e.meta.genres); o.put("rating", e.meta.rating);
-            o.put("source", e.meta.source); o.put("extra", e.meta.extra);
-            try (FileOutputStream out = new FileOutputStream(cache)) { out.write(o.toString().getBytes("UTF-8")); }
-        } catch (Exception ignored) {}
-    }
-
-    Bitmap downloadBitmap(String url, int maxDim) {
-        try {
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(10000); c.setReadTimeout(15000);
-            c.setRequestProperty("User-Agent", "AtlasMedia/1.0");
-            if (c.getResponseCode() != 200) return null;
-            try (InputStream in = c.getInputStream()) {
-                Bitmap b = BitmapFactory.decodeStream(in);
-                return b == null ? null : scaleDown(b, maxDim);
-            }
-        } catch (Exception e) { return null; }
+        e.shareMetaFetched = true;
+        if (store.saveToShare() && smb != null && !ShareMeta.save(smb, e))
+            warnReadOnlyOnce();
     }
 
     Bitmap smbBitmap(String url, int maxDim) {
@@ -671,7 +738,7 @@ public class MainActivity extends Activity {
     // ---------- detail / play ----------
     void showDetail(Smb.Entry e) {
         bg(() -> {
-            if (!e.dir && store.metadataEnabled()) ensureMeta(e);
+            if (!e.dir && (store.metadataEnabled() || store.saveToShare())) ensureMeta(e);
             onUi(() -> {
                 ScrollView scroll = new ScrollView(this);
                 LinearLayout col = new LinearLayout(this);
@@ -695,7 +762,8 @@ public class MainActivity extends Activity {
                     col.addView(ov);
                 }
                 col.addView(label(e.path + (e.size > 0 ? "  ·  " + humanSize(e.size) : "")
-                        + (e.meta != null && !e.meta.source.isEmpty() ? "  ·  Metadata: " + e.meta.source : ""), 12, MUTED, false));
+                        + (e.meta != null && !e.meta.source.isEmpty() ? "  ·  Metadata: " + e.meta.source : "")
+                        + (store.saveToShare() ? "  ·  Saved on share: " + ShareMeta.metadataFile(e.path) : ""), 12, MUTED, false));
 
                 AlertDialog dlg = new AlertDialog.Builder(this).setView(scroll).create();
                 if (!e.dir && (Parser.isVideo(e.name) || Parser.isAudio(e.name))) {
@@ -740,7 +808,8 @@ public class MainActivity extends Activity {
         bg(() -> {
             try {
                 String proxy = ProxyServer.get().register(smb, e.url, e.name);
-                long resume = store.resume(e.url);
+                if (store.saveToShare()) ShareMeta.load(smb, e);
+                long resume = e.resumeMs;
                 onUi(() -> {
                     if (Parser.isVideo(e.name)) playVideo(e, proxy, resume);
                     else playAudio(e, proxy, resume);
@@ -772,7 +841,7 @@ public class MainActivity extends Activity {
             stopPlayback(); showBrowse(); applyFilter();
             return true;
         });
-        videoView.setOnCompletionListener(mp -> store.setResume(e.url, 0));
+        videoView.setOnCompletionListener(mp -> saveResume(e, 0));
     }
 
     void playAudio(Smb.Entry e, String proxy, long resume) {
@@ -813,7 +882,7 @@ public class MainActivity extends Activity {
                 if (resume > 5000 && resume < mp.getDuration() - 5000) mp.seekTo((int) resume);
                 mp.start();
             });
-            audioPlayer.setOnCompletionListener(mp -> store.setResume(e.url, 0));
+            audioPlayer.setOnCompletionListener(mp -> saveResume(e, 0));
             audioPlayer.setOnErrorListener((mp, w, x) -> { toast("Couldn't play this audio in-app."); return true; });
             audioPlayer.prepareAsync();
         } catch (Exception ex) { toast(friendly(ex)); }
@@ -870,17 +939,26 @@ public class MainActivity extends Activity {
         img.setOnClickListener(v -> { showBrowse(); applyFilter(); });
     }
 
+    /** Resume position is metadata: saved in .atlas-media/ on the share. */
+    void saveResume(Smb.Entry e, long posMs) {
+        if (e == null) return;
+        e.resumeMs = posMs;
+        if (!store.saveToShare() || smb == null) return;
+        final Smb s = smb;
+        bg(() -> { if (!ShareMeta.save(s, e)) warnReadOnlyOnce(); });
+    }
+
     void stopPlayback() {
         try {
             if (videoView != null) {
-                if (playingEntry != null) store.setResume(playingEntry.url, videoView.getCurrentPosition());
+                if (playingEntry != null) saveResume(playingEntry, videoView.getCurrentPosition());
                 videoView.stopPlayback();
                 videoView = null;
             }
         } catch (Exception ignored) {}
         try {
             if (audioPlayer != null) {
-                if (playingEntry != null) store.setResume(playingEntry.url, audioPlayer.getCurrentPosition());
+                if (playingEntry != null) saveResume(playingEntry, audioPlayer.getCurrentPosition());
                 audioPlayer.release();
                 audioPlayer = null;
             }
@@ -891,8 +969,8 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         try {
-            if (videoView != null && playingEntry != null) store.setResume(playingEntry.url, videoView.getCurrentPosition());
-            if (audioPlayer != null && playingEntry != null) store.setResume(playingEntry.url, audioPlayer.getCurrentPosition());
+            if (videoView != null && playingEntry != null) saveResume(playingEntry, videoView.getCurrentPosition());
+            if (audioPlayer != null && playingEntry != null) saveResume(playingEntry, audioPlayer.getCurrentPosition());
         } catch (Exception ignored) {}
     }
 
@@ -919,6 +997,13 @@ public class MainActivity extends Activity {
         meta.setText("Fetch metadata & posters from internet");
         meta.setTextColor(TEXT); meta.setChecked(store.metadataEnabled());
         col.addView(meta);
+        CheckBox saveShare = new CheckBox(this);
+        saveShare.setText("Save metadata & posters to the SMB share (.atlas-media/)");
+        saveShare.setTextColor(TEXT); saveShare.setChecked(store.saveToShare());
+        col.addView(saveShare);
+        col.addView(label("Posters, album art, backdrops, metadata and resume positions "
+                + "are downloaded to .atlas-media/ on the share and loaded from there — "
+                + "not cached on this device. Off = this session only.", 13, MUTED, false));
         CheckBox adult = new CheckBox(this);
         adult.setText("Adult library (metadata/posters)");
         adult.setTextColor(TEXT); adult.setChecked(store.adultEnabled());
@@ -949,12 +1034,12 @@ public class MainActivity extends Activity {
         col.addView(label("Adult without a key: filename + embedded tags/poster files only. "
                 + "Get a free ThePornDB key at theporndb.net → API.", 13, MUTED, false));
 
-        Button clear = btn("Clear poster/metadata cache", false);
+        Button clear = btn("Clear device cache (share metadata is kept)", false);
         clear.setOnClickListener(v -> bg(() -> {
             File[] files = getCacheDir().listFiles();
             if (files != null) for (File f : files) f.delete();
             posters.evictAll();
-            onUi(() -> { toast("Cache cleared."); applyFilter(); });
+            onUi(() -> { toast("Device cache cleared. Metadata on the share was kept."); applyFilter(); });
         }));
         col.addView(clear);
         Button forget = btn("Forget saved shares", false);
@@ -970,6 +1055,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setView(scroll)
                 .setPositiveButton("Save", (d, w) -> {
                     store.setMetadataEnabled(meta.isChecked());
+                    store.setSaveToShare(saveShare.isChecked());
                     store.setAdultEnabled(adult.isChecked());
                     if (!pin.getText().toString().isEmpty()) store.setAdultPin(pin.getText().toString());
                     Meta.Keys nk = new Meta.Keys();

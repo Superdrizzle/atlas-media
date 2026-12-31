@@ -34,6 +34,10 @@ public final class Store {
     public void setSort(String s) { prefs.edit().putString("sort", s).apply(); }
     public boolean metadataEnabled() { return prefs.getBoolean("metadata", true); }
     public void setMetadataEnabled(boolean v) { prefs.edit().putBoolean("metadata", v).apply(); }
+    /** Save metadata/posters/art to .atlas-media/ on the SMB share (default on).
+     *  Off = session memory only; nothing is cached on the device either way. */
+    public boolean saveToShare() { return prefs.getBoolean("save_to_share", true); }
+    public void setSaveToShare(boolean v) { prefs.edit().putBoolean("save_to_share", v).apply(); }
 
     public Meta.Keys keys() {
         Meta.Keys k = new Meta.Keys();
@@ -87,13 +91,8 @@ public final class Store {
 
     public void forgetShares() { prefs.edit().remove("shares").apply(); }
 
-    // ---- resume positions ----
-    public void setResume(String url, long posMs) {
-        prefs.edit().putLong("resume_" + Integer.toHexString(url.hashCode()), posMs).apply();
-    }
-    public long resume(String url) {
-        return prefs.getLong("resume_" + Integer.toHexString(url.hashCode()), 0);
-    }
+    // Resume positions are metadata: they live in .atlas-media/ on the share
+    // (see ShareMeta), never in device preferences.
 
     // ---- AES-GCM via AndroidKeyStore ----
     private SecretKey key() throws Exception {
