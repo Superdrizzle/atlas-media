@@ -80,7 +80,7 @@ public final class Parser {
                 String[] fp = cleanTitle(folder).split("\\s+-\\s+", 2);
                 if (fp.length == 2) { if (p.artist.isEmpty()) p.artist = fp[0].trim(); p.album = fp[1].trim(); }
                 else p.album = cleanTitle(folder);
-                Matcher fy = YEAR.matcher(folder); if (fy.find()) { if (p.year.isEmpty()) p.year = fy.group(1); p.album = p.album.replaceAll("\(?\b" + fy.group(1) + "\b\)?", " ").replaceAll("\s+", " ").trim(); }
+                Matcher fy = YEAR.matcher(folder); if (fy.find()) { if (p.year.isEmpty()) p.year = fy.group(1); p.album = p.album.replace("(" + fy.group(1) + ")", "").replace(fy.group(1), "").replace("  ", " ").trim(); }
             }
             return p;
         }
