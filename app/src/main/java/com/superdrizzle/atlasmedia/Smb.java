@@ -91,7 +91,11 @@ public final class Smb {
 
     public List<Entry> list(String dirUrl, String dirPath, boolean adultEnabled) throws IOException {
         List<Entry> out = new ArrayList<>();
-        try (SmbFile dir = new SmbFile(dirUrl, ctx)) {
+        // jcifs-ng needs a trailing slash to treat a URL as a directory;
+        // folder URLs from listFiles() don't always carry one, which made
+        // tapping a folder silently fail to enter it.
+        String url = dirUrl.endsWith("/") ? dirUrl : dirUrl + "/";
+        try (SmbFile dir = new SmbFile(url, ctx)) {
             SmbFile[] kids = dir.listFiles();
             if (kids == null) return out;
             for (SmbFile k : kids) {
@@ -101,7 +105,9 @@ public final class Smb {
                 e.name = name;
                 e.url = k.getURL().toString();
                 e.path = dirPath.isEmpty() ? name : dirPath + "/" + name;
-                try { e.dir = k.isDirectory(); } catch (Exception ex) { e.dir = e.url.endsWith("/"); }
+                try { e.dir = k.isDirectory() || e.url.endsWith("/"); }
+                catch (Exception ex) { e.dir = e.url.endsWith("/"); }
+                if (e.dir && !e.url.endsWith("/")) e.url += "/";
                 try { e.size = e.dir ? 0 : k.length(); } catch (Exception ignored) {}
                 try { e.modified = k.lastModified(); } catch (Exception ignored) {}
                 e.parsed = Parser.parse(name, dirPath, adultEnabled);

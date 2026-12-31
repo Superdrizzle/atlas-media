@@ -29,13 +29,22 @@ import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.MediaController;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.widget.VideoView;
+
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
+import androidx.media3.ui.PlayerView;
 
 import org.json.JSONObject;
 
@@ -57,7 +66,7 @@ public class MainActivity extends Activity {
     static final int CYAN = Color.parseColor("#00D9FF");
     static final int TEXT = Color.parseColor("#F2F7FF");
     static final int MUTED = Color.parseColor("#9FB6D8");
-    static final String VERSION = "1.0.0";
+    static final String VERSION = "1.0.1";
 
     Store store;
     Smb smb;
@@ -79,7 +88,8 @@ public class MainActivity extends Activity {
     boolean adultUnlocked = false;
     boolean shareWriteWarned = false; // one clear read-only message per connection
     MediaPlayer audioPlayer;
-    VideoView videoView;
+    ExoPlayer exoPlayer;
+    PlayerView videoView;
     Smb.Entry playingEntry;
 
     @Override protected void onCreate(Bundle b) {
@@ -325,12 +335,14 @@ public class MainActivity extends Activity {
         grid.setPadding(dp(16), dp(4), dp(16), dp(16));
         grid.setClipToPadding(false);
         grid.setAdapter(adapter);
-        grid.setOnItemClickListener((parent, view, pos, id) -> openEntry(shown.get(pos)));
+        grid.setOnItemClickListener((parent, view, pos, id) -> { if (pos >= 0 && pos < shown.size()) openEntry(shown.get(pos)); });
         grid.setOnItemLongClickListener((parent, view, pos, id) -> { showDetail(shown.get(pos)); return true; });
         browsePane.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
     }
 
-    void loadFolder() {
+    void loadFolder() { loadFolder(false); }
+
+    void loadFolder(boolean rollbackOnError) {
         statusView.setText("Scanning…");
         crumbView.setText(smb.creds().label() + (curPath.isEmpty() ? "" : "  /  " + curPath.replace("/", "  /  ")));
         final String url = curUrl, path = curPath;
@@ -345,7 +357,16 @@ public class MainActivity extends Activity {
                     statusView.setText(list.size() + " items");
                 });
             } catch (Exception e) {
-                onUi(() -> statusView.setText(friendly(e)));
+                onUi(() -> {
+                    if (!url.equals(curUrl)) return;
+                    statusView.setText(friendly(e));
+                    toast("Couldn't open that folder: " + friendly(e));
+                    if (rollbackOnError && !stack.isEmpty()) {
+                        String[] prev = stack.remove(stack.size() - 1);
+                        curUrl = prev[0]; curPath = prev[1];
+                        loadFolder(false);
+                    }
+                });
             }
         });
     }
@@ -393,8 +414,10 @@ public class MainActivity extends Activity {
                 return;
             }
             stack.add(new String[]{curUrl, curPath});
-            curUrl = e.url; curPath = e.path;
-            loadFolder();
+            curUrl = e.url.endsWith("/") ? e.url : e.url + "/";
+            curPath = e.path;
+            searchBox.setText("");
+            loadFolder(true);
         } else if (Parser.isVideo(e.name) || Parser.isAudio(e.name)) {
             showDetail(e);
         } else if (Parser.isImage(e.name)) {
@@ -405,7 +428,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (videoView != null || audioPlayer != null) { stopPlayback(); showBrowse(); applyFilter(); return; }
+        if (exoPlayer != null || audioPlayer != null) { stopPlayback(); showBrowse(); applyFilter(); return; }
         if (smb != null && !stack.isEmpty()) {
             String[] prev = stack.remove(stack.size() - 1);
             curUrl = prev[0]; curPath = prev[1];
@@ -425,6 +448,14 @@ public class MainActivity extends Activity {
             Smb.Entry e = shown.get(pos);
             LinearLayout cell = new LinearLayout(MainActivity.this);
             cell.setOrientation(LinearLayout.VERTICAL);
+            // Explicit cell tap: GridView item clicks can be swallowed by
+            // child views, which left folders unopenable. Children never
+            // take the tap; the whole poster cell opens the entry.
+            cell.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+            cell.setClickable(true);
+            cell.setFocusable(true);
+            cell.setOnClickListener(v -> openEntry(e));
+            cell.setOnLongClickListener(v -> { showDetail(e); return true; });
             ImageView img = new ImageView(MainActivity.this);
             int w = (getResources().getDisplayMetrics().widthPixels - dp(16) * 2 - dp(12) * (tablet() ? 4 : 2)) / (tablet() ? 5 : 3);
             boolean square = e.parsed.kind == Parser.Kind.MUSIC || e.parsed.kind == Parser.Kind.PHOTO;
@@ -435,6 +466,7 @@ public class MainActivity extends Activity {
             img.setBackground(bgd);
             img.setClipToOutline(true);
             img.setImageBitmap(placeholder(e));
+            img.setClickable(false); img.setFocusable(false);
             cell.addView(img);
             String t = displayTitle(e);
             TextView name = label(t, 14, TEXT, true);
@@ -822,26 +854,75 @@ public class MainActivity extends Activity {
         root.removeAllViews();
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(Color.BLACK);
-        videoView = new VideoView(this);
+        frame.setKeepScreenOn(true);
+        // ExoPlayer/Media3 on the platform MediaCodec stack: hardware
+        // decoding (vendor c2.*/OMX.*.video.decoder) whenever the device
+        // has a decoder for the codec (H.264/HEVC/VP9/AV1), MKV/MP4/TS
+        // containers, streamed with Range seek from the SMB proxy.
+        // Extension (software) renderers are off so it never silently
+        // falls back to CPU decode; decoder fallback stays on so a second
+        // hardware decoder is tried before giving up.
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+                .setEnableDecoderFallback(true)
+                .setMediaCodecSelector((mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
+                    java.util.List<MediaCodecInfo> all = MediaCodecSelector.DEFAULT
+                            .getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+                    java.util.List<MediaCodecInfo> hw = new ArrayList<>();
+                    for (MediaCodecInfo info : all) if (isHardwareCodec(info.name)) hw.add(info);
+                    return hw.isEmpty() ? all : hw;
+                });
+        exoPlayer = new ExoPlayer.Builder(this, renderers)
+                .setLoadControl(new DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(15000, 60000, 2500, 5000).build())
+                .build();
+        videoView = new PlayerView(this);
+        videoView.setPlayer(exoPlayer);
+        videoView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
         frame.addView(videoView, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         TextView t = label(displayTitle(e), 16, TEXT, true);
         t.setPadding(dp(16), dp(14), dp(16), dp(8));
         frame.addView(t, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        TextView decoder = label("Hardware decode…", 13, CYAN, false);
+        decoder.setPadding(dp(16), dp(44), dp(16), dp(8));
+        frame.addView(decoder, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         root.addView(frame);
-        MediaController mc = new MediaController(this);
-        mc.setAnchorView(videoView);
-        videoView.setMediaController(mc);
-        videoView.setVideoURI(Uri.parse(proxy));
-        videoView.setOnPreparedListener(mp -> {
-            if (resume > 5000 && resume < mp.getDuration() - 10000) videoView.seekTo((int) resume);
-            videoView.start();
+        exoPlayer.addAnalyticsListener(new AnalyticsListener() {
+            @Override public void onVideoDecoderInitialized(EventTime eventTime, String decoderName,
+                    long initializedTimestampMs, long initializationDurationMs) {
+                decoder.setText((isHardwareCodec(decoderName) ? "⚡ Hardware decode: " : "Software decode: ")
+                        + decoderName);
+            }
         });
-        videoView.setOnErrorListener((mp, what, extra) -> {
-            toast("Couldn't play this format in-app — try External player.");
-            stopPlayback(); showBrowse(); applyFilter();
-            return true;
+        exoPlayer.addListener(new Player.Listener() {
+            @Override public void onPlayerError(PlaybackException error) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Couldn't play in-app")
+                        .setMessage("This file's codec/container isn't supported by this "
+                                + "device's hardware decoder.\n\n" + error.getMessage())
+                        .setPositiveButton("External player", (d, w) -> { stopPlayback(); showBrowse(); applyFilter(); externalPlay(e); })
+                        .setNegativeButton("Back", (d, w) -> { stopPlayback(); showBrowse(); applyFilter(); })
+                        .show();
+            }
+            @Override public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_ENDED) saveResume(e, 0);
+            }
         });
-        videoView.setOnCompletionListener(mp -> saveResume(e, 0));
+        MediaItem item = new MediaItem.Builder()
+                .setUri(Uri.parse(proxy))
+                .setMimeType(ProxyServer.mime(e.name))
+                .build();
+        exoPlayer.setMediaItem(item);
+        exoPlayer.prepare();
+        if (resume > 5000) exoPlayer.seekTo(resume);
+        exoPlayer.setPlayWhenReady(true);
+    }
+
+    static boolean isHardwareCodec(String name) {
+        if (name == null) return false;
+        String n = name.toLowerCase(Locale.ROOT);
+        return !n.startsWith("omx.google") && !n.startsWith("c2.android")
+                && !n.contains(".sw.") && !n.endsWith(".sw");
     }
 
     void playAudio(Smb.Entry e, String proxy, long resume) {
@@ -950,9 +1031,10 @@ public class MainActivity extends Activity {
 
     void stopPlayback() {
         try {
-            if (videoView != null) {
-                if (playingEntry != null) saveResume(playingEntry, videoView.getCurrentPosition());
-                videoView.stopPlayback();
+            if (exoPlayer != null) {
+                if (playingEntry != null) saveResume(playingEntry, exoPlayer.getCurrentPosition());
+                exoPlayer.release();
+                exoPlayer = null;
                 videoView = null;
             }
         } catch (Exception ignored) {}
@@ -969,7 +1051,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         try {
-            if (videoView != null && playingEntry != null) saveResume(playingEntry, videoView.getCurrentPosition());
+            if (exoPlayer != null && playingEntry != null) saveResume(playingEntry, exoPlayer.getCurrentPosition());
             if (audioPlayer != null && playingEntry != null) saveResume(playingEntry, audioPlayer.getCurrentPosition());
         } catch (Exception ignored) {}
     }

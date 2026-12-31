@@ -32,8 +32,11 @@ folders as poster collages.
   sort by name, newest, year, size.
 - **Detail sheet** — poster, year, rating, genres, overview, file path/size.
 - **Streaming playback** — seekable range streaming straight from SMB via an
-  on-device proxy (nothing downloaded), resume where you left off,
-  external-player option for formats Android can't decode (e.g. some MKV/HEVC).
+  on-device proxy (nothing downloaded), resume where you left off.
+  In-app video uses Media3/ExoPlayer with **hardware MediaCodec decode**
+  (vendor decoder preferred, decoder name shown on screen) for
+  MKV/MP4/TS with H.264/HEVC/VP9/AV1 where the device supports it;
+  external-player option remains for unsupported codecs.
 - **In-app update check** against GitHub releases.
 - **Metadata lives on the share, not the device** — posters, backdrops,
   album art, thumbnails, per-item metadata JSON and resume positions are
