@@ -44,6 +44,7 @@ public final class Store {
         k.tmdb = decrypt(prefs.getString("key_tmdb", ""));
         k.omdb = decrypt(prefs.getString("key_omdb", ""));
         k.theporndb = decrypt(prefs.getString("key_tpdb", ""));
+        k.stashdb = decrypt(prefs.getString("key_stashdb", ""));
         return k;
     }
     public void setKeys(Meta.Keys k) {
@@ -51,7 +52,8 @@ public final class Store {
                 .putString("key_tmdb", encrypt(k.tmdb))
                 .putString("key_omdb", encrypt(k.omdb))
                 .putString("key_tpdb", encrypt(k.theporndb))
-                .apply();
+                .putString("key_stashdb", encrypt(k.stashdb))
+                .commit(); // synchronous: keys survive restart/update/kill
     }
 
     // ---- saved shares (most recent first) ----
@@ -85,11 +87,21 @@ public final class Store {
                 o.put("domain", x.domain); o.put("pass", encrypt(x.pass)); o.put("guest", x.guest);
                 a.put(o);
             }
-            prefs.edit().putString("shares", a.toString()).apply();
+            prefs.edit().putString("shares", a.toString()).putBoolean("logged_in", true).commit();
         } catch (Exception ignored) {}
     }
 
-    public void forgetShares() { prefs.edit().remove("shares").apply(); }
+    public void forgetShares() { prefs.edit().remove("shares").putBoolean("logged_in", false).commit(); }
+
+    /** Persistent login: once connected, stay logged in across restart/update.
+     *  Migration: shares saved by v1.0.1 (no flag yet) count as logged in. */
+    public boolean loggedIn() {
+        if (prefs.contains("logged_in")) return prefs.getBoolean("logged_in", false);
+        return !shares().isEmpty();
+    }
+    public void setLoggedIn(boolean v) { prefs.edit().putBoolean("logged_in", v).commit(); }
+    /** Log out: stop auto-connecting (saved share stays prefilled for next login). */
+    public void logout() { setLoggedIn(false); }
 
     // Resume positions are metadata: they live in .atlas-media/ on the share
     // (see ShareMeta), never in device preferences.

@@ -11,9 +11,12 @@ folders as poster collages.
 
 ## Features
 
-- **SMB2/3 login** — host, share, username/password, domain, or guest.
-  Leave the share blank to list shares. Recent shares saved with passwords
-  encrypted in the Android Keystore (AES-GCM).
+- **SMB2/3 login, persistent** — host, share, username/password, domain, or
+  guest. Leave the share blank to list shares. **Log in once and stay
+  logged in**: the app auto-connects your last share on launch (with
+  retries/reconnect) and only shows the login screen if connecting fails
+  or you tap **Log out**. Passwords/API keys are Keystore-encrypted
+  (AES-GCM) and survive restart and app updates.
 - **Poster wall** — phone + tablet grid, navy/cyan glass UI.
   - Folders: `poster/cover/folder` image, else a 2×2 collage of what's inside
   - Videos: internet poster, else a frame thumbnail from the file
@@ -24,10 +27,13 @@ folders as poster collages.
   - TV: TVMaze (poster, rating, genres, summary), episode parsing `S01E05`
   - Music: iTunes + MusicBrainz / Cover Art Archive
   - Optional keys in Settings: TMDB, OMDb
-  - **Adult library** (off by default, optional PIN lock): filename +
-    embedded tags/poster files, plus optional
-    [ThePornDB](https://theporndb.net) API key for scene
-    title/year/performers/poster metadata. Poster-and-title UI only.
+  - **Adult library** (off by default, optional PIN lock): works **without
+    a key** via the public Eporner API v2 search, plus optional personal
+    [ThePornDB](https://theporndb.net/user/api-tokens) /
+    [StashDB](https://stashdb.org/register) API keys (get-key links + Test
+    key buttons on first run and in Settings; publisher keys cannot be
+    built into the app) for scene title/year/performers/poster/backdrop/
+    performer-image metadata. Poster-and-title UI only.
 - **Search + filters** — All / Movies / TV / Music / Adult / Photos / Folders,
   sort by name, newest, year, size.
 - **Detail sheet** — poster, year, rating, genres, overview, file path/size.
@@ -41,7 +47,7 @@ folders as poster collages.
 - **Metadata lives on the share, not the device** — posters, backdrops,
   album art, thumbnails, per-item metadata JSON and resume positions are
   downloaded/saved to `.atlas-media/` at the share root
-  (`metadata/`, `posters/`, `backdrops/`, `album-art/`, `thumbnails/`,
+  (`metadata/`, `posters/`, `backdrops/`, `album-art/`, `thumbnails/`, `performers/`,
   keyed by a hash of the share-relative path) and loaded from there first,
   so every device sees the same library. Adult metadata uses the same
   layout. The device keeps only a transient in-memory image cache; the old
@@ -69,7 +75,8 @@ On the SMB share itself, under `.atlas-media/` at the share root — never in
 the app's device cache. Each item/folder gets one JSON file in
 `.atlas-media/metadata/`; downloaded posters go to `posters/`, backdrops to
 `backdrops/`, music covers to `album-art/`, and photo thumbnails / video
-frames / folder collages to `thumbnails/`. Writes use a temp file + rename.
+frames / folder collages to `thumbnails/`, adult performer images to
+`performers/`. Saved images are loaded from the share and never refetched. Writes use a temp file + rename.
 Delete `.atlas-media/` on the share to wipe all saved metadata.
 
 ## Build

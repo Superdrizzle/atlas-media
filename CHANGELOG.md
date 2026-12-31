@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.0.2
+- Persistent login: log in once and stay logged in — auto-connects the last
+  share on launch (3 retries, reconnect on dropped session), login screen
+  only on failure or Log out; credentials/keys saved synchronously
+  (Keystore-encrypted) so they survive restart and app updates
+- Adult metadata without a key via the public Eporner API v2 search
+  (title-matched, weak matches rejected); optional personal ThePornDB and
+  StashDB keys with get-key links + Test key buttons on first run and in
+  Settings (publisher keys cannot be embedded)
+- Adult posters, backdrops and performer images download to
+  `.atlas-media/` on the SMB share (`posters/`, `backdrops/`,
+  `performers/`) and persist there; loaded from the share first and never
+  refetched once saved; empty metadata saved before a key was added is
+  retried; performer images shown in the detail sheet
+
 ## v1.0.1
 - Fix: tapping a folder now enters it (explicit poster-cell tap, folder
   SMB URLs normalized with trailing slash, failed opens roll back with a

@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
     static final int CYAN = Color.parseColor("#00D9FF");
     static final int TEXT = Color.parseColor("#F2F7FF");
     static final int MUTED = Color.parseColor("#9FB6D8");
-    static final String VERSION = "1.0.1";
+    static final String VERSION = "1.0.2";
 
     Store store;
     Smb smb;
@@ -87,6 +87,8 @@ public class MainActivity extends Activity {
     final List<String[]> stack = new ArrayList<>(); // {url,path}
     boolean adultUnlocked = false;
     boolean shareWriteWarned = false; // one clear read-only message per connection
+    boolean reconnecting = false;
+    final java.util.Set<String> metaAttempted = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     MediaPlayer audioPlayer;
     ExoPlayer exoPlayer;
     PlayerView videoView;
@@ -99,7 +101,14 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(NAVY);
         setContentView(root);
-        showLogin();
+        // Persistent login: log in once, stay logged in. Auto-connect the
+        // last share on launch; login screen only on failure or Log out.
+        java.util.List<Smb.Creds> saved = store.shares();
+        if (store.loggedIn() && !saved.isEmpty() && !saved.get(0).share.isEmpty()) {
+            showConnecting(saved.get(0));
+        } else {
+            showLogin();
+        }
         checkUpdate(false);
     }
 
@@ -145,6 +154,91 @@ public class MainActivity extends Activity {
     void onUi(Runnable r) { ui.post(r); }
 
     // ---------- login ----------
+    /** Auto-connect splash: retries, then login screen only if it truly fails. */
+    void showConnecting(Smb.Creds c) {
+        stopPlayback();
+        root.removeAllViews();
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER);
+        col.setPadding(dp(24), dp(24), dp(24), dp(24));
+        col.addView(label("◉  ATLAS MEDIA", 30, TEXT, true));
+        TextView st = label("Connecting to " + c.label() + "…", 16, CYAN, false);
+        st.setPadding(0, dp(12), 0, dp(16));
+        col.addView(st);
+        ProgressBar spin = new ProgressBar(this);
+        col.addView(spin);
+        Button cancel = btn("Log out", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+        clp.topMargin = dp(24);
+        cancel.setLayoutParams(clp);
+        cancel.setOnClickListener(v -> { store.logout(); smb = null; showLogin(); });
+        col.addView(cancel);
+        root.addView(col);
+        bg(() -> {
+            Exception last = null;
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                try {
+                    Smb s2 = new Smb(c);
+                    s2.test();
+                    onUi(() -> {
+                        smb = s2; shareWriteWarned = false;
+                        clearLegacyDeviceCache();
+                        store.saveShare(c); // refreshes logged-in flag, synchronous
+                        stack.clear(); curUrl = s2.rootUrl(); curPath = "";
+                        showBrowse(); loadFolder();
+                    });
+                    return;
+                } catch (Exception e) {
+                    last = e;
+                    if (attempt < 3) {
+                        int a = attempt;
+                        onUi(() -> st.setText("Reconnecting to " + c.label() + " (try " + (a + 1) + "/3)…"));
+                        try { Thread.sleep(attempt * 2000L); } catch (InterruptedException ignored) {}
+                    }
+                }
+            }
+            Exception err = last;
+            onUi(() -> { showLogin(); toast("Couldn't reconnect: " + friendly(err)); });
+        });
+    }
+
+    /** Adult DB key fields + get-key links + test buttons (first run + Settings). */
+    void addAdultKeyFields(LinearLayout col, EditText tpdb, EditText stashdb) {
+        col.addView(label("Adult metadata databases", 15, TEXT, true));
+        col.addView(label("Works without a key (Eporner search). ThePornDB/StashDB need your "
+                + "own personal key — publisher keys can't be built into the app. "
+                + "Posters/performer images are saved to .atlas-media/ on your share.", 13, MUTED, false));
+        col.addView(tpdb);
+        LinearLayout r1 = new LinearLayout(this);
+        Button getTpdb = btn("Get ThePornDB key", false);
+        getTpdb.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://theporndb.net/user/api-tokens"))));
+        r1.addView(getTpdb, new LinearLayout.LayoutParams(0, -2, 1));
+        Button testTpdb = btn("Test key", false);
+        testTpdb.setOnClickListener(v -> bg(() -> {
+            String r = Meta.testAdultKey("ThePornDB", tpdb.getText().toString());
+            onUi(() -> toast(r));
+        }));
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, -2, 1); lp1.leftMargin = dp(8);
+        r1.addView(testTpdb, lp1);
+        col.addView(r1);
+        col.addView(stashdb);
+        LinearLayout r2 = new LinearLayout(this);
+        Button getStash = btn("Get StashDB key", false);
+        getStash.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://stashdb.org/register"))));
+        r2.addView(getStash, new LinearLayout.LayoutParams(0, -2, 1));
+        Button testStash = btn("Test key", false);
+        testStash.setOnClickListener(v -> bg(() -> {
+            String r = Meta.testAdultKey("StashDB", stashdb.getText().toString());
+            onUi(() -> toast(r));
+        }));
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, -2, 1); lp2.leftMargin = dp(8);
+        r2.addView(testStash, lp2);
+        col.addView(r2);
+    }
+
     void showLogin() {
         stopPlayback();
         root.removeAllViews();
@@ -172,6 +266,10 @@ public class MainActivity extends Activity {
         CheckBox guest = new CheckBox(this);
         guest.setText("Guest / anonymous"); guest.setTextColor(TEXT); guest.setChecked(first.guest);
         col.addView(host); col.addView(share); col.addView(user); col.addView(pass); col.addView(domain); col.addView(guest);
+        Meta.Keys savedKeys = store.keys();
+        EditText tpdbKey = field("ThePornDB API key (adult, optional)", savedKeys.theporndb, true);
+        EditText stashKey = field("StashDB API key (adult, optional)", savedKeys.stashdb, true);
+        addAdultKeyFields(col, tpdbKey, stashKey);
 
         ProgressBar spin = new ProgressBar(this);
         spin.setVisibility(View.GONE);
@@ -195,6 +293,10 @@ public class MainActivity extends Activity {
             c.domain = domain.getText().toString().trim();
             c.guest = guest.isChecked();
             if (c.host.isEmpty()) { err.setText("Enter a server address."); return; }
+            Meta.Keys nk = store.keys();
+            nk.theporndb = tpdbKey.getText().toString().trim();
+            nk.stashdb = stashKey.getText().toString().trim();
+            store.setKeys(nk);
             spin.setVisibility(View.VISIBLE); err.setText("");
             bg(() -> {
                 try {
@@ -281,11 +383,11 @@ public class MainActivity extends Activity {
         Button settings = btn("⚙", false);
         settings.setOnClickListener(v -> showSettings());
         top.addView(settings);
-        Button disc = btn("Disconnect", false);
+        Button disc = btn("Log out", false);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-2, -2);
         dlp.leftMargin = dp(8);
         disc.setLayoutParams(dlp);
-        disc.setOnClickListener(v -> showLogin());
+        disc.setOnClickListener(v -> { store.logout(); smb = null; adultUnlocked = false; showLogin(); });
         top.addView(disc);
         browsePane.addView(top);
 
@@ -357,6 +459,16 @@ public class MainActivity extends Activity {
                     statusView.setText(list.size() + " items");
                 });
             } catch (Exception e) {
+                if (!reconnecting && smb != null) { // dropped session: reconnect once, stay logged in
+                    reconnecting = true;
+                    try {
+                        Smb s2 = new Smb(smb.creds());
+                        s2.test();
+                        smb = s2; reconnecting = false;
+                        loadFolder(rollbackOnError);
+                        return;
+                    } catch (Exception ignored) { reconnecting = false; }
+                }
                 onUi(() -> {
                     if (!url.equals(curUrl)) return;
                     statusView.setText(friendly(e));
@@ -435,7 +547,7 @@ public class MainActivity extends Activity {
             loadFolder();
             return;
         }
-        if (smb != null && browsePane != null && browsePane.getParent() != null) { smb = null; showLogin(); return; }
+        if (smb != null && browsePane != null && browsePane.getParent() != null) { super.onBackPressed(); return; } // stay logged in
         super.onBackPressed();
     }
 
@@ -546,9 +658,11 @@ public class MainActivity extends Activity {
                 if (saved != null) {
                     Bitmap b = BitmapFactory.decodeByteArray(saved, 0, saved.length);
                     if (b != null) {
-                        if (e.meta != null && !e.meta.backdropUrl.isEmpty()
-                                && e.shareBackdropFile.isEmpty() && store.metadataEnabled())
-                            downloadAndSaveToShare(e, e.meta.backdropUrl, true);
+                        if (e.meta != null && store.metadataEnabled()) {
+                            if (!e.meta.backdropUrl.isEmpty() && e.shareBackdropFile.isEmpty())
+                                downloadAndSaveToShare(e, e.meta.backdropUrl, true);
+                            downloadPerformerImages(e); // fill any missing, never refetch saved
+                        }
                         return scaleDown(b, 600);
                     }
                 }
@@ -664,6 +778,7 @@ public class MainActivity extends Activity {
         Bitmap poster = downloadAndSaveToShare(e, e.meta.posterUrl, false);
         if (!e.meta.backdropUrl.isEmpty() && e.shareBackdropFile.isEmpty())
             downloadAndSaveToShare(e, e.meta.backdropUrl, true);
+        downloadPerformerImages(e);
         return poster;
     }
 
@@ -706,14 +821,55 @@ public class MainActivity extends Activity {
         } catch (Exception ex) { return null; }
     }
 
+    /** Download performer images once, save to .atlas-media/performers/ on the
+     *  share; already-saved files are never refetched. */
+    void downloadPerformerImages(Smb.Entry e) {
+        if (e.meta == null || e.meta.performerImageUrls.isEmpty()) return;
+        if (!store.saveToShare() || smb == null) return;
+        boolean changed = false;
+        for (int i = 0; i < e.meta.performerImageUrls.size(); i++) {
+            if (i < e.sharePerformerFiles.size()
+                    && ShareMeta.loadImage(smb, e.sharePerformerFiles.get(i)) != null) continue;
+            String url = e.meta.performerImageUrls.get(i);
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(10000); c.setReadTimeout(20000);
+                c.setRequestProperty("User-Agent", "AtlasMedia/" + VERSION);
+                if (c.getResponseCode() != 200) continue;
+                byte[] data;
+                try (InputStream in = c.getInputStream()) {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[16384]; int n;
+                    while ((n = in.read(buf)) > 0) {
+                        if (out.size() + n > 24 * 1024 * 1024) break;
+                        out.write(buf, 0, n);
+                    }
+                    data = out.toByteArray();
+                }
+                if (data.length == 0) continue;
+                String rel = ShareMeta.performerFile(e, i, ShareMeta.imageExt(url, c.getContentType()));
+                if (ShareMeta.saveImage(smb, rel, data)) {
+                    while (e.sharePerformerFiles.size() <= i) e.sharePerformerFiles.add("");
+                    e.sharePerformerFiles.set(i, rel);
+                    changed = true;
+                } else warnReadOnlyOnce();
+            } catch (Exception ignored) {}
+        }
+        if (changed && !ShareMeta.save(smb, e)) warnReadOnlyOnce();
+    }
+
     void ensureMeta(Smb.Entry e) {
-        if (e.shareMetaFetched && e.meta != null) return;
+        if (e.shareMetaFetched && e.meta != null && e.meta.found()) return;
         // SMB first: metadata saved on the share wins, no internet needed.
         if (store.saveToShare()) {
             ShareMeta.load(smb, e);
-            if (e.shareMetaFetched) return;
+            if (e.shareMetaFetched && e.meta != null && e.meta.found()) return;
         }
         if (!store.metadataEnabled()) return;
+        // Empty result saved earlier (no key then / no match) retries once per
+        // session — adding a key or the keyless source can now fill it in.
+        if (e.shareMetaFetched && !metaAttempted.add(e.path)) return;
+        metaAttempted.add(e.path);
         e.meta = Meta.fetch(e.parsed, store.keys());
         e.shareMetaFetched = true;
         if (store.saveToShare() && smb != null && !ShareMeta.save(smb, e))
@@ -797,6 +953,28 @@ public class MainActivity extends Activity {
                         + (e.meta != null && !e.meta.source.isEmpty() ? "  ·  Metadata: " + e.meta.source : "")
                         + (store.saveToShare() ? "  ·  Saved on share: " + ShareMeta.metadataFile(e.path) : ""), 12, MUTED, false));
 
+                if (e.sharePerformerFiles != null && !e.sharePerformerFiles.isEmpty()) {
+                    LinearLayout prow = new LinearLayout(this);
+                    prow.setOrientation(LinearLayout.HORIZONTAL);
+                    prow.setPadding(0, dp(12), 0, 0);
+                    for (String rel : e.sharePerformerFiles) {
+                        if (rel == null || rel.isEmpty()) continue;
+                        ImageView pv = new ImageView(this);
+                        pv.setLayoutParams(new LinearLayout.LayoutParams(dp(84), dp(112)));
+                        pv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        pv.setPadding(0, 0, dp(8), 0);
+                        prow.addView(pv);
+                        bg(() -> {
+                            byte[] data = ShareMeta.loadImage(smb, rel);
+                            if (data == null) return;
+                            Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length);
+                            if (b != null) onUi(() -> pv.setImageBitmap(scaleDown(b, 300)));
+                        });
+                    }
+                    android.widget.HorizontalScrollView phsv = new android.widget.HorizontalScrollView(this);
+                    phsv.addView(prow);
+                    col.addView(phsv);
+                }
                 AlertDialog dlg = new AlertDialog.Builder(this).setView(scroll).create();
                 if (!e.dir && (Parser.isVideo(e.name) || Parser.isAudio(e.name))) {
                     LinearLayout row = new LinearLayout(this);
@@ -1108,13 +1286,14 @@ public class MainActivity extends Activity {
         col.addView(sortRow);
 
         col.addView(label("Optional API keys (movies/TV/adult work without them)", 15, TEXT, true));
+        col.addView(label("Login persists: you stay logged in until you tap Log out.", 13, MUTED, false));
         Meta.Keys k = store.keys();
         EditText tmdb = field("TMDB API key (optional)", k.tmdb, true);
         EditText omdb = field("OMDb API key (optional)", k.omdb, true);
         EditText tpdb = field("ThePornDB API key (adult metadata, optional)", k.theporndb, true);
-        col.addView(tmdb); col.addView(omdb); col.addView(tpdb);
-        col.addView(label("Adult without a key: filename + embedded tags/poster files only. "
-                + "Get a free ThePornDB key at theporndb.net → API.", 13, MUTED, false));
+        EditText stashdb = field("StashDB API key (adult metadata, optional)", k.stashdb, true);
+        col.addView(tmdb); col.addView(omdb);
+        addAdultKeyFields(col, tpdb, stashdb);
 
         Button clear = btn("Clear device cache (share metadata is kept)", false);
         clear.setOnClickListener(v -> bg(() -> {
@@ -1144,6 +1323,7 @@ public class MainActivity extends Activity {
                     nk.tmdb = tmdb.getText().toString().trim();
                     nk.omdb = omdb.getText().toString().trim();
                     nk.theporndb = tpdb.getText().toString().trim();
+                    nk.stashdb = stashdb.getText().toString().trim();
                     store.setKeys(nk);
                     if (smb != null) { showBrowse(); loadFolder(); }
                 })

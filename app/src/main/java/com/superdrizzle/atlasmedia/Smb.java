@@ -39,6 +39,7 @@ public final class Smb {
         public Meta.Info meta;
         // Share-saved artwork/metadata state (transient in memory; files live on the SMB share).
         public String shareImageFile = "", shareBackdropFile = "";
+        public java.util.List<String> sharePerformerFiles = new ArrayList<>();
         public boolean shareMetaLoaded = false, shareMetaFetched = false;
         public long resumeMs = 0;
         public String posterKey() { return url; }

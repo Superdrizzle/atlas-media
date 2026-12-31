@@ -17,6 +17,7 @@ import java.security.MessageDigest;
  *     backdrops/   <key>.jpg    downloaded backdrops where the source provides one
  *     album-art/   <key>.jpg    downloaded or embedded music cover art
  *     thumbnails/  <key>.jpg    photo thumbnails, video frames, folder collages
+ *     performers/  <key>-<n>.jpg adult performer images
  *
  * <key> is the SHA-256 of the share-relative path, so it is stable across
  * devices/hosts and safe for any filename. Adult items use exactly the same
@@ -64,6 +65,10 @@ public final class ShareMeta {
         return artDir(e, thumbnail) + "/" + keyFor(e.path) + "." + ext;
     }
 
+    public static String performerFile(Smb.Entry e, int index, String ext) {
+        return ROOT + "/performers/" + keyFor(e.path) + "-" + index + "." + ext;
+    }
+
     public static String backdropFile(Smb.Entry e, String ext) {
         return ROOT + "/backdrops/" + keyFor(e.path) + "." + ext;
     }
@@ -99,6 +104,9 @@ public final class ShareMeta {
             e.meta = Meta.infoFromJson(o.optJSONObject("meta"));
             e.shareImageFile = o.optString("imageFile", "");
             e.shareBackdropFile = o.optString("backdropFile", "");
+            e.sharePerformerFiles = new java.util.ArrayList<>();
+            org.json.JSONArray pf = o.optJSONArray("performerFiles");
+            if (pf != null) for (int i = 0; i < pf.length(); i++) e.sharePerformerFiles.add(pf.optString(i));
             e.resumeMs = o.optLong("resumeMs", 0);
             e.shareMetaFetched = o.optBoolean("metadataFetched", false);
             // Embedded tags saved last time win over filename guesses.
@@ -155,6 +163,7 @@ public final class ShareMeta {
                 o.put("metadataFetched", e.shareMetaFetched);
                 o.put("imageFile", e.shareImageFile);
                 o.put("backdropFile", e.shareBackdropFile);
+                o.put("performerFiles", new org.json.JSONArray(e.sharePerformerFiles));
                 o.put("resumeMs", e.resumeMs);
                 o.put("savedAt", System.currentTimeMillis());
                 smb.writeShareBytes(metadataFile(e.path),
