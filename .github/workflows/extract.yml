@@ -21,12 +21,12 @@ jobs:
               SRC=$(dirname "$(dirname "$(dirname "$FOUND")")")
             fi
           fi
-          echo "Source root: $SRC"
+          echo "===RELEASE_YML_START==="
+          cat "$SRC/.github/workflows/release.yml"
+          echo "===RELEASE_YML_END==="
           cp -a "$SRC"/. .
-          rm -f atlas-media.zip .github/workflows/extract.yml
+          rm -f atlas-media.zip .github/workflows/release.yml
           ls -la
-          ls -la .github/workflows/
-          test -f .github/workflows/release.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
