@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.0.4
 - Metadata layout: sidecars directly in the folder of the content, not
   central `.atlas-media/` — `<name>.atlas.json`, `<name>-poster.jpg`,
   `-backdrop/-banner/-logo/-gallery-NN/-cast-NN` beside files;

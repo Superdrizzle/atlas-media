@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
     static final int CYAN = Color.parseColor("#00D9FF");
     static final int TEXT = Color.parseColor("#F2F7FF");
     static final int MUTED = Color.parseColor("#9FB6D8");
-    static final String VERSION = "1.0.3";
+    static final String VERSION = "1.0.4";
 
     Store store;
     Smb smb;
