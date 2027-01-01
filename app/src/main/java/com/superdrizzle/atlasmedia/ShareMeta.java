@@ -34,7 +34,9 @@ import java.util.Locale;
  *
  * Legacy central layout (.atlas-media/ at the share root, v1.0.1–v1.0.3)
  * is read as a fallback and migrated/copied to sidecars on first load;
- * new writes are sidecar-only. The device keeps only a transient
+ * new writes are sidecar-only. No folders are ever created on the share:
+ * every write goes into an existing content/studio folder, and a missing
+ * folder makes the write fail instead. The device keeps only a transient
  * in-memory bitmap cache.
  *
  * All calls are blocking SMB I/O — run off the UI thread. Writes are
@@ -441,10 +443,19 @@ public final class ShareMeta {
         }
     }
 
-    /** Save downloaded/extracted artwork bytes beside the content. False = read-only. */
+    /** True for the legacy central layout — read-only, never written/created. */
+    public static boolean isLegacyCentralPath(String relFile) {
+        if (relFile == null) return false;
+        String rel = relFile.replaceAll("^/+", "");
+        return rel.equals(ROOT) || rel.startsWith(ROOT + "/");
+    }
+
+    /** Save downloaded/extracted artwork bytes beside the content, into its
+     *  existing folder only. False = read-only / folder missing. */
     public static boolean saveImage(Smb smb, String relFile, byte[] data) {
         if (smb == null || relFile == null || relFile.isEmpty() || data == null || data.length == 0)
             return false;
+        if (isLegacyCentralPath(relFile)) return false; // never create .atlas-media/
         synchronized (WRITE_LOCK) {
             try {
                 smb.writeShareBytes(relFile, data);

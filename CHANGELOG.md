@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.5
+- Fix: Atlas Media no longer creates any folders on the SMB share — no
+  `.atlas-media/`, no gallery/cast/studio/scene folders. Metadata and
+  promo images download only into the existing folder containing the
+  content (or the existing studio folder); if that folder doesn't exist
+  the save is skipped with an error instead of creating it. Scan media
+  follows the same rule
+
 ## v1.0.4
 - Metadata layout: sidecars directly in the folder of the content, not
   central `.atlas-media/` — `<name>.atlas.json`, `<name>-poster.jpg`,

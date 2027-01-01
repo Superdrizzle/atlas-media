@@ -95,6 +95,20 @@ public class ShareMetaTest {
         assertFalse(ShareMeta.isSidecarFile("notes.json"));
     }
 
+    @Test public void legacyCentralPathsAreNeverWritten() {
+        assertTrue(ShareMeta.isLegacyCentralPath(".atlas-media/posters/x.jpg"));
+        assertTrue(ShareMeta.isLegacyCentralPath("/.atlas-media/metadata/x.json"));
+        assertTrue(ShareMeta.isLegacyCentralPath(".atlas-media"));
+        assertFalse(ShareMeta.isLegacyCentralPath("Movies/Film-poster.jpg"));
+        assertFalse(ShareMeta.isLegacyCentralPath("Adult/Studio/Scene-gallery-01.jpg"));
+        // Gallery/cast art is a sidecar file in the existing folder, not a folder.
+        Smb.Entry movie = entry("Movies/Film.mkv", Parser.Kind.MOVIE, false);
+        assertEquals("Movies", ShareMeta.galleryFile(movie, 0, "jpg")
+                .substring(0, ShareMeta.galleryFile(movie, 0, "jpg").lastIndexOf('/')));
+        assertEquals("Movies", ShareMeta.performerFile(movie, 0, "jpg")
+                .substring(0, ShareMeta.performerFile(movie, 0, "jpg").lastIndexOf('/')));
+    }
+
     @Test public void imageExtFromUrlAndContentType() {
         assertEquals("png", ShareMeta.imageExt("https://x.test/p.png?w=500", null));
         assertEquals("webp", ShareMeta.imageExt("https://x.test/p", "image/webp"));

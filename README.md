@@ -104,10 +104,15 @@ app's device cache and no longer in a central folder:
   gallery/cast photos) **in the studio/scene folder, with the movies**.
 
 Sidecar files are hidden from the poster wall. Saved images load from the
-share and are never refetched; writes use a temp file + rename. Metadata
-saved by older versions under `.atlas-media/` at the share root is read
-as a fallback and migrated/copied beside the content on first load; new
-writes are sidecar-only.
+share and are never refetched; writes use a temp file + rename.
+**Atlas Media never creates folders on your share** — no `.atlas-media/`,
+no gallery/cast/studio/scene folders; metadata downloads only into the
+existing folder containing the content (or the existing studio folder),
+and a missing folder makes the save fail instead of creating it. Scan
+media follows the same rule. Metadata saved by older versions under
+`.atlas-media/` at the share root is read as a fallback and
+migrated/copied beside the content on first load; new writes are
+sidecar-only.
 
 ## Build
 

@@ -168,27 +168,33 @@ public final class Smb {
         }
     }
 
-    /** Create every directory in a share-relative path. Throws on read-only shares. */
-    public void mkdirsShare(String relDir) throws IOException {
-        String[] parts = relDir.replaceAll("^/+|/+$", "").split("/");
-        String cur = "";
-        for (String part : parts) {
-            if (part.isEmpty()) continue;
-            cur = cur.isEmpty() ? part : cur + "/" + part;
-            try (SmbFile f = new SmbFile(shareUrl(cur) + "/", ctx)) {
-                if (!f.exists()) f.mkdir();
-                else if (!f.isDirectory()) throw new IOException("Not a directory: " + cur);
-            }
+    /**
+     * The destination folder must already exist. Atlas Media never creates
+     * folders on the SMB share — metadata is downloaded only into the
+     * existing folder that contains the content (or the existing studio
+     * folder). A missing folder is an error, never a reason to create one.
+     */
+    public void requireExistingParent(String relPath) throws IOException {
+        String rel = relPath == null ? "" : relPath.replaceAll("^/+", "");
+        if (rel.isEmpty() || rel.endsWith("/"))
+            throw new IOException("No destination file: " + relPath);
+        int slash = rel.lastIndexOf('/');
+        String parent = slash < 0 ? "" : rel.substring(0, slash);
+        String url = parent.isEmpty() ? rootUrl() : shareUrl(parent) + "/";
+        try (SmbFile f = new SmbFile(url, ctx)) {
+            if (!f.exists() || !f.isDirectory())
+                throw new IOException("Folder does not exist (not creating it): "
+                        + (parent.isEmpty() ? creds.label() : parent));
         }
     }
 
     /**
      * Write bytes to a share-relative path via a temp file + rename, so a dropped
-     * connection never leaves a half-written poster/JSON behind.
+     * connection never leaves a half-written poster/JSON behind. The parent
+     * folder must already exist; this never creates folders on the share.
      */
     public void writeShareBytes(String relPath, byte[] data) throws IOException {
-        int slash = relPath.lastIndexOf('/');
-        if (slash > 0) mkdirsShare(relPath.substring(0, slash));
+        requireExistingParent(relPath);
         String tmpRel = relPath + ".tmp-" + Thread.currentThread().getId();
         SmbFile tmp = new SmbFile(shareUrl(tmpRel), ctx);
         try {

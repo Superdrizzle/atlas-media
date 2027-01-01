@@ -262,7 +262,7 @@ public final class Meta {
             if (!mbid.isEmpty()) {
                 try {
                     JSONObject caa = getJson("https://coverartarchive.org/release/" + mbid,
-                            "AtlasMedia/1.0.4 (https://github.com/Superdrizzle/atlas-media)");
+                            "AtlasMedia/1.0.5 (https://github.com/Superdrizzle/atlas-media)");
                     JSONArray images = caa.optJSONArray("images");
                     if (images != null) for (int ci = 0; ci < images.length(); ci++) {
                         JSONObject im = images.optJSONObject(ci);
@@ -495,7 +495,7 @@ public final class Meta {
         String u = "https://eporner.pornplanet.net/api/v2/video/search/?query=" + enc(p.title)
                 + "&per_page=10&page=1&order=most-popular&thumbs=all&thumbsize=big"
                 + "&fields=pornstars,categories&format=json";
-        JSONObject root = getJson(u, "AtlasMedia/1.0.4 (https://github.com/Superdrizzle/atlas-media)");
+        JSONObject root = getJson(u, "AtlasMedia/1.0.5 (https://github.com/Superdrizzle/atlas-media)");
         return parseEporner(root, p);
     }
 
@@ -656,7 +656,7 @@ public final class Meta {
         c.setRequestProperty("ApiKey", key.trim());
         c.setRequestProperty("Authorization", "Bearer " + key.trim());
         c.setRequestProperty("Content-Type", "application/json");
-        c.setRequestProperty("User-Agent", "AtlasMedia/1.0.4");
+        c.setRequestProperty("User-Agent", "AtlasMedia/1.0.5");
         JSONObject body = new JSONObject();
         body.put("query", query);
         body.put("variables", new JSONObject().put("term", term == null ? "" : term));
@@ -682,7 +682,7 @@ public final class Meta {
             c.setConnectTimeout(10000); c.setReadTimeout(15000);
             c.setRequestProperty("Authorization", "Bearer " + key.trim());
             c.setRequestProperty("Accept", "application/json");
-            c.setRequestProperty("User-Agent", "AtlasMedia/1.0.4");
+            c.setRequestProperty("User-Agent", "AtlasMedia/1.0.5");
             int code = c.getResponseCode();
             if (code == 200) return "ThePornDB key works ✓";
             return "ThePornDB key rejected (HTTP " + code + ") — check theporndb.net → API tokens.";

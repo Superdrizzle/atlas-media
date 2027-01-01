@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
     static final int CYAN = Color.parseColor("#00D9FF");
     static final int TEXT = Color.parseColor("#F2F7FF");
     static final int MUTED = Color.parseColor("#9FB6D8");
-    static final String VERSION = "1.0.4";
+    static final String VERSION = "1.0.5";
 
     Store store;
     Smb smb;
@@ -1804,7 +1804,8 @@ public class MainActivity extends Activity {
         col.addView(saveShare);
         col.addView(label("All promotional content — posters, backdrops, banners, logos, "
                 + "screenshots, cast photos, studio logos, album art, metadata and resume — "
-                + "is downloaded beside the content in its folder on the share and loaded from there — "
+                + "is downloaded into the existing folder of the content on the share (Atlas Media never "
+                + "creates folders on your share) and loaded from there — "
                 + "not cached on this device. Off = this session only.", 13, MUTED, false));
         CheckBox adult = new CheckBox(this);
         adult.setText("Adult library (metadata/posters)");
