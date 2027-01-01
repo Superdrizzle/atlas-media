@@ -39,6 +39,9 @@ public final class Smb {
         public Meta.Info meta;
         // Share-saved artwork/metadata state (transient in memory; files live on the SMB share).
         public String shareImageFile = "", shareBackdropFile = "";
+        // All promotional artwork saved on the share (v1.0.3).
+        public String shareBannerFile = "", shareLogoFile = "", shareStudioLogoFile = "";
+        public java.util.List<String> shareGalleryFiles = new ArrayList<>(); // screenshots/stills/extra art
         public java.util.List<String> sharePerformerFiles = new ArrayList<>();
         public boolean shareMetaLoaded = false, shareMetaFetched = false;
         public long resumeMs = 0;

@@ -17,7 +17,11 @@ import java.security.MessageDigest;
  *     backdrops/   <key>.jpg    downloaded backdrops where the source provides one
  *     album-art/   <key>.jpg    downloaded or embedded music cover art
  *     thumbnails/  <key>.jpg    photo thumbnails, video frames, folder collages
- *     performers/  <key>-<n>.jpg adult performer images
+ *     performers/  <key>-<n>.jpg cast/performer headshots
+ *     banners/     <key>.jpg    banner artwork
+ *     logos/       <key>.png    title logos
+ *     studio-logos/<key>.png    studio/network logos (card icon/badge)
+ *     gallery/     <key>-<n>.jpg screenshots/stills/extra posters/backdrops/booklet art
  *
  * <key> is the SHA-256 of the share-relative path, so it is stable across
  * devices/hosts and safe for any filename. Adult items use exactly the same
@@ -72,6 +76,18 @@ public final class ShareMeta {
     public static String backdropFile(Smb.Entry e, String ext) {
         return ROOT + "/backdrops/" + keyFor(e.path) + "." + ext;
     }
+    public static String bannerFile(Smb.Entry e, String ext) {
+        return ROOT + "/banners/" + keyFor(e.path) + "." + ext;
+    }
+    public static String logoFile(Smb.Entry e, String ext) {
+        return ROOT + "/logos/" + keyFor(e.path) + "." + ext;
+    }
+    public static String studioLogoFile(Smb.Entry e, String ext) {
+        return ROOT + "/studio-logos/" + keyFor(e.path) + "." + ext;
+    }
+    public static String galleryFile(Smb.Entry e, int index, String ext) {
+        return ROOT + "/gallery/" + keyFor(e.path) + "-" + index + "." + ext;
+    }
 
     /** Image extension from a URL/content type, defaulting to jpg. */
     public static String imageExt(String url, String contentType) {
@@ -107,6 +123,12 @@ public final class ShareMeta {
             e.sharePerformerFiles = new java.util.ArrayList<>();
             org.json.JSONArray pf = o.optJSONArray("performerFiles");
             if (pf != null) for (int i = 0; i < pf.length(); i++) e.sharePerformerFiles.add(pf.optString(i));
+            e.shareBannerFile = o.optString("bannerFile", "");
+            e.shareLogoFile = o.optString("logoFile", "");
+            e.shareStudioLogoFile = o.optString("studioLogoFile", "");
+            e.shareGalleryFiles = new java.util.ArrayList<>();
+            org.json.JSONArray gf = o.optJSONArray("galleryFiles");
+            if (gf != null) for (int i = 0; i < gf.length(); i++) e.shareGalleryFiles.add(gf.optString(i));
             e.resumeMs = o.optLong("resumeMs", 0);
             e.shareMetaFetched = o.optBoolean("metadataFetched", false);
             // Embedded tags saved last time win over filename guesses.
@@ -141,7 +163,7 @@ public final class ShareMeta {
         synchronized (WRITE_LOCK) {
             try {
                 JSONObject o = new JSONObject();
-                o.put("schema", 1);
+                o.put("schema", 2);
                 o.put("app", "Atlas Media");
                 o.put("path", e.path);
                 o.put("name", e.name);
@@ -164,6 +186,10 @@ public final class ShareMeta {
                 o.put("imageFile", e.shareImageFile);
                 o.put("backdropFile", e.shareBackdropFile);
                 o.put("performerFiles", new org.json.JSONArray(e.sharePerformerFiles));
+                o.put("bannerFile", e.shareBannerFile);
+                o.put("logoFile", e.shareLogoFile);
+                o.put("studioLogoFile", e.shareStudioLogoFile);
+                o.put("galleryFiles", new org.json.JSONArray(e.shareGalleryFiles));
                 o.put("resumeMs", e.resumeMs);
                 o.put("savedAt", System.currentTimeMillis());
                 smb.writeShareBytes(metadataFile(e.path),

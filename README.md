@@ -36,7 +36,21 @@ folders as poster collages.
     performer-image metadata. Poster-and-title UI only.
 - **Search + filters** — All / Movies / TV / Music / Adult / Photos / Folders,
   sort by name, newest, year, size.
-- **Detail sheet** — poster, year, rating, genres, overview, file path/size.
+- **All promotional content, used everywhere** — every poster, backdrop,
+  banner, title logo, screenshot/still, cast/performer headshot and
+  studio/network logo the metadata APIs offer is downloaded to the share
+  and displayed: poster cards carry rating/year/content-rating badges, a
+  genre badge and the studio logo as an icon; folder images use the best
+  promo art (backdrop/banner/logo/poster, else a collage of children's
+  promo posters); the detail sheet has a backdrop hero with title logo,
+  tagline, studio/network, release date, runtime, cast, crew, tags,
+  trailer link, a fullscreen gallery strip and a named cast row.
+  Sources: iTunes (artwork variants, preview/trailer, advisory rating),
+  TVMaze (embedded cast + background/banner/typography images, network),
+  MusicBrainz + Cover Art Archive (front/back/booklet art, label, tags),
+  TMDB with key (all posters/backdrops/logos, cast/crew, company/network
+  logos, trailer), OMDb, ThePornDB/StashDB with key (site/network logos,
+  tags, duration, every payload image), Eporner keyless (all thumbnails).
 - **Streaming playback** — seekable range streaming straight from SMB via an
   on-device proxy (nothing downloaded), resume where you left off.
   In-app video uses Media3/ExoPlayer with **hardware MediaCodec decode**
@@ -47,7 +61,7 @@ folders as poster collages.
 - **Metadata lives on the share, not the device** — posters, backdrops,
   album art, thumbnails, per-item metadata JSON and resume positions are
   downloaded/saved to `.atlas-media/` at the share root
-  (`metadata/`, `posters/`, `backdrops/`, `album-art/`, `thumbnails/`, `performers/`,
+  (`metadata/`, `posters/`, `backdrops/`, `banners/`, `logos/`, `studio-logos/`, `gallery/`, `album-art/`, `thumbnails/`, `performers/`,
   keyed by a hash of the share-relative path) and loaded from there first,
   so every device sees the same library. Adult metadata uses the same
   layout. The device keeps only a transient in-memory image cache; the old
@@ -74,9 +88,11 @@ path looks like an adult library (`Adult/`, `XXX/`, `NSFW/`…).
 On the SMB share itself, under `.atlas-media/` at the share root — never in
 the app's device cache. Each item/folder gets one JSON file in
 `.atlas-media/metadata/`; downloaded posters go to `posters/`, backdrops to
-`backdrops/`, music covers to `album-art/`, and photo thumbnails / video
-frames / folder collages to `thumbnails/`, adult performer images to
-`performers/`. Saved images are loaded from the share and never refetched. Writes use a temp file + rename.
+`backdrops/`, music covers to `album-art/`, photo thumbnails / video
+frames / folder collages to `thumbnails/`, cast/performer images to
+`performers/`, banners to `banners/`, title logos to `logos/`,
+studio/network logos to `studio-logos/`, and screenshots/stills/extra
+promo art to `gallery/`. Saved images are loaded from the share and never refetched. Writes use a temp file + rename.
 Delete `.atlas-media/` on the share to wipe all saved metadata.
 
 ## Build

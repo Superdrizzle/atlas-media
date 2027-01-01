@@ -25,6 +25,14 @@ public class ShareMetaTest {
         assertTrue(ShareMeta.artFile(adult, false, "jpg").startsWith(".atlas-media/posters/"));
     }
 
+    @Test public void promoLayoutOnShare() {
+        Smb.Entry movie = entry("Movies/Film.mkv", Parser.Kind.MOVIE);
+        assertTrue(ShareMeta.bannerFile(movie, "jpg").startsWith(".atlas-media/banners/"));
+        assertTrue(ShareMeta.logoFile(movie, "png").startsWith(".atlas-media/logos/"));
+        assertTrue(ShareMeta.studioLogoFile(movie, "png").startsWith(".atlas-media/studio-logos/"));
+        assertTrue(ShareMeta.galleryFile(movie, 2, "jpg").startsWith(".atlas-media/gallery/"));
+        assertTrue(ShareMeta.galleryFile(movie, 2, "jpg").endsWith("-2.jpg"));
+    }
     @Test public void imageExtFromUrlAndContentType() {
         assertEquals("png", ShareMeta.imageExt("https://x.test/p.png?w=500", null));
         assertEquals("webp", ShareMeta.imageExt("https://x.test/p", "image/webp"));

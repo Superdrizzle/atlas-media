@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
     static final int CYAN = Color.parseColor("#00D9FF");
     static final int TEXT = Color.parseColor("#F2F7FF");
     static final int MUTED = Color.parseColor("#9FB6D8");
-    static final String VERSION = "1.0.2";
+    static final String VERSION = "1.0.3";
 
     Store store;
     Smb smb;
@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
     boolean shareWriteWarned = false; // one clear read-only message per connection
     boolean reconnecting = false;
     final java.util.Set<String> metaAttempted = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    final java.util.Set<String> promoAttempted = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     MediaPlayer audioPlayer;
     ExoPlayer exoPlayer;
     PlayerView videoView;
@@ -579,7 +580,31 @@ public class MainActivity extends Activity {
             img.setClipToOutline(true);
             img.setImageBitmap(placeholder(e));
             img.setClickable(false); img.setFocusable(false);
-            cell.addView(img);
+            // Promo badges/icons over the poster: rating/year top, studio
+            // logo + genre bottom (filled once metadata loads from share/API).
+            FrameLayout posterFrame = new FrameLayout(MainActivity.this);
+            posterFrame.setLayoutParams(new LinearLayout.LayoutParams(w, square ? w : Math.round(w * 1.5f)));
+            img.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
+            posterFrame.addView(img);
+            TextView badge = label(badgeText(e), 11, TEXT, true);
+            badge.setBackgroundColor(Color.parseColor("#B3050E24"));
+            badge.setPadding(dp(6), dp(2), dp(6), dp(2));
+            badge.setVisibility(badgeText(e).isEmpty() ? View.GONE : View.VISIBLE);
+            posterFrame.addView(badge, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
+            ImageView studioLogo = new ImageView(MainActivity.this);
+            studioLogo.setLayoutParams(new FrameLayout.LayoutParams(dp(44), dp(22), Gravity.BOTTOM | Gravity.END));
+            studioLogo.setScaleType(ImageView.ScaleType.FIT_END);
+            studioLogo.setBackgroundColor(Color.parseColor("#B3050E24"));
+            studioLogo.setVisibility(View.GONE);
+            posterFrame.addView(studioLogo);
+            TextView genreBadge = label(genreText(e), 10, CYAN, false);
+            genreBadge.setBackgroundColor(Color.parseColor("#B3050E24"));
+            genreBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
+            genreBadge.setMaxLines(1);
+            genreBadge.setVisibility(genreText(e).isEmpty() ? View.GONE : View.VISIBLE);
+            posterFrame.addView(genreBadge, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START));
+            cell.addView(posterFrame);
+            loadCardBadges(e, badge, genreBadge, studioLogo);
             String t = displayTitle(e);
             TextView name = label(t, 14, TEXT, true);
             name.setMaxLines(2);
@@ -608,6 +633,47 @@ public class MainActivity extends Activity {
         if (!e.parsed.artist.isEmpty()) bits.add(e.parsed.artist);
         if (e.meta != null && !e.meta.rating.isEmpty()) bits.add("★ " + e.meta.rating);
         return String.join(" · ", bits);
+    }
+
+    String badgeText(Smb.Entry e) {
+        List<String> bits = new ArrayList<>();
+        if (e.meta != null && !e.meta.rating.isEmpty()) bits.add("★ " + e.meta.rating);
+        String yr = e.meta != null && !e.meta.year.isEmpty() ? e.meta.year : e.parsed.year;
+        if (!yr.isEmpty()) bits.add(yr);
+        if (e.meta != null && !e.meta.contentRating.isEmpty()) bits.add(e.meta.contentRating);
+        return String.join("  ", bits);
+    }
+    String genreText(Smb.Entry e) {
+        if (e.meta == null) return "";
+        String g = !e.meta.genres.isEmpty() ? e.meta.genres
+                : (!e.meta.studio.isEmpty() ? e.meta.studio : e.meta.network);
+        int cut = g.indexOf(',');
+        if (cut > 0) g = g.substring(0, cut);
+        int dot = g.indexOf('·');
+        if (dot > 0) g = g.substring(0, dot).trim();
+        return g.length() > 18 ? g.substring(0, 18) + "…" : g;
+    }
+    /** Fill card badges/icons once share/API metadata is in (SMB-first). */
+    void loadCardBadges(Smb.Entry e, TextView badge, TextView genreBadge, ImageView studioLogo) {
+        bg(() -> {
+            if (store.saveToShare()) ShareMeta.load(smb, e);
+            if ((e.meta == null || !e.meta.found()) && store.metadataEnabled()
+                    && e.parsed.kind != Parser.Kind.PHOTO) ensureMeta(e);
+            if (e.meta != null && e.meta.found()) downloadAllPromo(e);
+            onUi(() -> {
+                badge.setText(badgeText(e));
+                badge.setVisibility(badgeText(e).isEmpty() ? View.GONE : View.VISIBLE);
+                genreBadge.setText(genreText(e));
+                genreBadge.setVisibility(genreText(e).isEmpty() ? View.GONE : View.VISIBLE);
+            });
+            if (e.shareStudioLogoFile != null && !e.shareStudioLogoFile.isEmpty()) {
+                byte[] data = ShareMeta.loadImage(smb, e.shareStudioLogoFile);
+                if (data != null) {
+                    Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length);
+                    if (b != null) onUi(() -> { studioLogo.setImageBitmap(b); studioLogo.setVisibility(View.VISIBLE); });
+                }
+            }
+        });
     }
 
     Bitmap placeholder(Smb.Entry e) {
@@ -658,11 +724,7 @@ public class MainActivity extends Activity {
                 if (saved != null) {
                     Bitmap b = BitmapFactory.decodeByteArray(saved, 0, saved.length);
                     if (b != null) {
-                        if (e.meta != null && store.metadataEnabled()) {
-                            if (!e.meta.backdropUrl.isEmpty() && e.shareBackdropFile.isEmpty())
-                                downloadAndSaveToShare(e, e.meta.backdropUrl, true);
-                            downloadPerformerImages(e); // fill any missing, never refetch saved
-                        }
+                        if (e.meta != null && store.metadataEnabled()) downloadAllPromo(e);
                         return scaleDown(b, 600);
                     }
                 }
@@ -670,7 +732,21 @@ public class MainActivity extends Activity {
             // 2) Generate/fetch, then save the picture + JSON back to the share.
             Bitmap b = null;
             boolean thumbnail = false;
-            if (e.dir) { b = folderArt(e); thumbnail = e.meta == null; }
+            if (e.dir) {
+                // Folder image = best promo art: own metadata backdrop/banner/
+                // logo/poster first, else children promo collage (folderArt).
+                if (store.metadataEnabled()) ensureMeta(e);
+                if (e.meta != null && e.meta.found()) {
+                    downloadAllPromo(e);
+                    String best = !e.shareBackdropFile.isEmpty() ? e.shareBackdropFile
+                            : !e.shareBannerFile.isEmpty() ? e.shareBannerFile
+                            : !e.shareImageFile.isEmpty() ? e.shareImageFile : e.shareLogoFile;
+                    byte[] data = ShareMeta.loadImage(smb, best);
+                    if (data != null) b = BitmapFactory.decodeByteArray(data, 0, data.length);
+                    if (b != null) { e.shareImageFile = best; return scaleDown(b, 600); }
+                }
+                b = folderArt(e); thumbnail = true;
+            }
             else if (Parser.isImage(e.name)) { b = smbBitmap(e.url, 600); thumbnail = true; }
             else if (Parser.isAudio(e.name)) {
                 b = embeddedArt(e);
@@ -741,10 +817,27 @@ public class MainActivity extends Activity {
                 if (arts.size() >= 4) break;
                 if (k.dir) continue;
                 Bitmap b = null;
-                if (Parser.isImage(k.name)) b = smbBitmap(k.url, 300);
-                else if (Parser.isAudio(k.name)) b = embeddedArt(k);
-                else if (Parser.isVideo(k.name)) b = videoFrame(k);
-                if (b != null) arts.add(b);
+                // Children promo art first (saved poster/backdrop/logo on share).
+                if (store.saveToShare()) {
+                    ShareMeta.load(smb, k);
+                    String best = !k.shareImageFile.isEmpty() ? k.shareImageFile
+                            : !k.shareBackdropFile.isEmpty() ? k.shareBackdropFile : k.shareLogoFile;
+                    byte[] data = ShareMeta.loadImage(smb, best);
+                    if (data != null) b = BitmapFactory.decodeByteArray(data, 0, data.length);
+                }
+                if (b == null && store.metadataEnabled()
+                        && (Parser.isVideo(k.name) || Parser.isAudio(k.name))) {
+                    ensureMeta(k);
+                    if (k.meta != null && k.meta.found()) {
+                        downloadAllPromo(k);
+                        byte[] data = ShareMeta.loadImage(smb, k.shareImageFile);
+                        if (data != null) b = BitmapFactory.decodeByteArray(data, 0, data.length);
+                    }
+                }
+                if (b == null && Parser.isImage(k.name)) b = smbBitmap(k.url, 300);
+                else if (b == null && Parser.isAudio(k.name)) b = embeddedArt(k);
+                else if (b == null && Parser.isVideo(k.name)) b = videoFrame(k);
+                if (b != null) arts.add(scaleDown(b, 400));
             }
             if (arts.size() == 1) return arts.get(0);
             if (arts.size() > 1) return collage(arts);
@@ -776,10 +869,12 @@ public class MainActivity extends Activity {
         ensureMeta(e);
         if (e.meta == null) return null;
         Bitmap poster = downloadAndSaveToShare(e, e.meta.posterUrl, false);
-        if (!e.meta.backdropUrl.isEmpty() && e.shareBackdropFile.isEmpty())
-            downloadAndSaveToShare(e, e.meta.backdropUrl, true);
-        downloadPerformerImages(e);
-        return poster;
+        downloadAllPromo(e);
+        if (poster == null && !e.shareImageFile.isEmpty()) {
+            byte[] data = ShareMeta.loadImage(smb, e.shareImageFile);
+            if (data != null) poster = BitmapFactory.decodeByteArray(data, 0, data.length);
+        }
+        return poster == null ? null : scaleDown(poster, 600);
     }
 
     /**
@@ -821,6 +916,66 @@ public class MainActivity extends Activity {
         } catch (Exception ex) { return null; }
     }
 
+    /** Download EVERY promotional image the API offered and save it to the
+     *  share: backdrop, banner, title logo, studio/network logo, gallery
+     *  screenshots/stills/extra art, cast headshots. SMB-first: anything
+     *  already saved is never refetched. */
+    void downloadAllPromo(Smb.Entry e) {
+        if (e.meta == null || !store.saveToShare() || smb == null) return;
+        if (!promoAttempted.add(e.path)) return; // once per session; SMB files persist
+        if (!e.meta.backdropUrl.isEmpty() && e.shareBackdropFile.isEmpty())
+            downloadAndSaveToShare(e, e.meta.backdropUrl, true);
+        if (!e.meta.bannerUrl.isEmpty() && e.shareBannerFile.isEmpty())
+            e.shareBannerFile = downloadPromoFile(e, e.meta.bannerUrl, "banner");
+        if (!e.meta.logoUrl.isEmpty() && e.shareLogoFile.isEmpty())
+            e.shareLogoFile = downloadPromoFile(e, e.meta.logoUrl, "logo");
+        if (!e.meta.studioLogoUrl.isEmpty() && e.shareStudioLogoFile.isEmpty())
+            e.shareStudioLogoFile = downloadPromoFile(e, e.meta.studioLogoUrl, "studio");
+        for (int i = 0; i < e.meta.galleryUrls.size(); i++) {
+            if (i < e.shareGalleryFiles.size()
+                    && ShareMeta.loadImage(smb, e.shareGalleryFiles.get(i)) != null) continue;
+            String rel = downloadPromoFile(e, e.meta.galleryUrls.get(i), "gallery-" + i);
+            if (!rel.isEmpty()) {
+                while (e.shareGalleryFiles.size() <= i) e.shareGalleryFiles.add("");
+                e.shareGalleryFiles.set(i, rel);
+            }
+        }
+        downloadPerformerImages(e);
+        if (!ShareMeta.save(smb, e)) warnReadOnlyOnce();
+    }
+
+    /** Download one promo picture, save original bytes to its .atlas-media
+     *  folder, return the share-relative file ("" on failure/read-only). */
+    String downloadPromoFile(Smb.Entry e, String url, String kind) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(10000); c.setReadTimeout(20000);
+            c.setRequestProperty("User-Agent", "AtlasMedia/" + VERSION);
+            if (c.getResponseCode() != 200) return "";
+            byte[] data;
+            try (InputStream in = c.getInputStream()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384]; int n;
+                while ((n = in.read(buf)) > 0) {
+                    if (out.size() + n > 24 * 1024 * 1024) return "";
+                    out.write(buf, 0, n);
+                }
+                data = out.toByteArray();
+            }
+            if (data.length == 0) return "";
+            String ext = ShareMeta.imageExt(url, c.getContentType());
+            String rel;
+            if (kind.equals("banner")) rel = ShareMeta.bannerFile(e, ext);
+            else if (kind.equals("logo")) rel = ShareMeta.logoFile(e, ext);
+            else if (kind.equals("studio")) rel = ShareMeta.studioLogoFile(e, ext);
+            else rel = ShareMeta.galleryFile(e, Integer.parseInt(kind.substring(8)), ext);
+            if (ShareMeta.saveImage(smb, rel, data)) return rel;
+            warnReadOnlyOnce();
+            return "";
+        } catch (Exception ex) { return ""; }
+    }
+
     /** Download performer images once, save to .atlas-media/performers/ on the
      *  share; already-saved files are never refetched. */
     void downloadPerformerImages(Smb.Entry e) {
@@ -859,6 +1014,19 @@ public class MainActivity extends Activity {
     }
 
     void ensureMeta(Smb.Entry e) {
+        // v1.0.3 promo upgrade: metadata saved by older versions lacks
+        // gallery/logo/banner/cast — refetch once per session to fill them.
+        if (e.shareMetaFetched && e.meta != null && e.meta.found()
+                && e.meta.galleryUrls.isEmpty() && e.meta.logoUrl.isEmpty()
+                && e.meta.bannerUrl.isEmpty() && store.metadataEnabled()
+                && metaAttempted.add("promo:" + e.path)) {
+            Meta.Info fresh = Meta.fetch(e.parsed, store.keys());
+            if (fresh.found()) {
+                e.meta = fresh;
+                if (store.saveToShare() && smb != null) ShareMeta.save(smb, e);
+            }
+            return;
+        }
         if (e.shareMetaFetched && e.meta != null && e.meta.found()) return;
         // SMB first: metadata saved on the share wins, no internet needed.
         if (store.saveToShare()) {
@@ -926,50 +1094,143 @@ public class MainActivity extends Activity {
     // ---------- detail / play ----------
     void showDetail(Smb.Entry e) {
         bg(() -> {
-            if (!e.dir && (store.metadataEnabled() || store.saveToShare())) ensureMeta(e);
+            if (store.metadataEnabled() || store.saveToShare()) {
+                if (store.saveToShare()) ShareMeta.load(smb, e);
+                ensureMeta(e);
+                if (e.meta != null && e.meta.found()) downloadAllPromo(e);
+            }
             onUi(() -> {
                 ScrollView scroll = new ScrollView(this);
                 LinearLayout col = new LinearLayout(this);
                 col.setOrientation(LinearLayout.VERTICAL);
                 col.setPadding(dp(20), dp(16), dp(20), dp(16));
                 scroll.addView(col);
+                // Hero: backdrop/banner promo art with title logo over it.
+                FrameLayout hero = new FrameLayout(this);
+                hero.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(240)));
                 ImageView img = new ImageView(this);
-                img.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(320)));
+                img.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
                 img.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 img.setImageBitmap(posters.get(e.posterKey()) != null ? posters.get(e.posterKey()) : placeholder(e));
-                col.addView(img);
-                loadPoster(e, img);
+                hero.addView(img);
+                String heroFile = !e.shareBackdropFile.isEmpty() ? e.shareBackdropFile
+                        : !e.shareBannerFile.isEmpty() ? e.shareBannerFile : e.shareImageFile;
+                loadShareImage(heroFile, img, 1280);
+                if (heroFile.isEmpty()) loadPoster(e, img);
+                img.setOnClickListener(v -> showFullscreenImage(heroFile, e));
+                if (!e.shareLogoFile.isEmpty()) {
+                    ImageView logo = new ImageView(this);
+                    logo.setLayoutParams(new FrameLayout.LayoutParams(dp(200), dp(72),
+                            Gravity.BOTTOM | Gravity.START));
+                    logo.setScaleType(ImageView.ScaleType.FIT_START);
+                    hero.addView(logo);
+                    loadShareImage(e.shareLogoFile, logo, 600);
+                }
+                if (!e.shareStudioLogoFile.isEmpty()) {
+                    ImageView slog = new ImageView(this);
+                    slog.setLayoutParams(new FrameLayout.LayoutParams(dp(72), dp(36),
+                            Gravity.TOP | Gravity.END));
+                    slog.setScaleType(ImageView.ScaleType.FIT_END);
+                    slog.setBackgroundColor(Color.parseColor("#B3050E24"));
+                    hero.addView(slog);
+                    loadShareImage(e.shareStudioLogoFile, slog, 400);
+                }
+                col.addView(hero);
                 TextView t = label(displayTitle(e), 24, TEXT, true);
                 t.setPadding(0, dp(14), 0, dp(4));
                 col.addView(t);
                 col.addView(label(subtitle(e), 14, CYAN, false));
-                if (e.meta != null && !e.meta.genres.isEmpty()) col.addView(label(e.meta.genres, 14, MUTED, false));
-                if (e.meta != null && !e.meta.overview.isEmpty()) {
-                    TextView ov = label(e.meta.overview, 15, TEXT, false);
-                    ov.setPadding(0, dp(10), 0, 0);
-                    col.addView(ov);
+                if (e.meta != null) {
+                    if (!e.meta.tagline.isEmpty()) {
+                        TextView tg = label("“" + e.meta.tagline + "”", 15, MUTED, false);
+                        tg.setPadding(0, dp(6), 0, 0);
+                        col.addView(tg);
+                    }
+                    addMetaLine(col, "Genres", e.meta.genres);
+                    addMetaLine(col, "Studio", e.meta.studio);
+                    addMetaLine(col, "Network", e.meta.network);
+                    addMetaLine(col, "Released", e.meta.releaseDate);
+                    addMetaLine(col, "Runtime", e.meta.runtime);
+                    addMetaLine(col, "Rating", e.meta.rating.isEmpty() ? "" : "★ " + e.meta.rating);
+                    addMetaLine(col, "Rated", e.meta.contentRating);
+                    addMetaLine(col, "Cast", e.meta.cast);
+                    addMetaLine(col, "Crew", e.meta.crew);
+                    addMetaLine(col, "Tags", e.meta.tags);
+                    if (!e.meta.overview.isEmpty()) {
+                        TextView ov = label(e.meta.overview, 15, TEXT, false);
+                        ov.setPadding(0, dp(10), 0, 0);
+                        col.addView(ov);
+                    }
+                    if (!e.meta.trailerUrl.isEmpty()) {
+                        Button trailer = btn("▶ Trailer", false);
+                        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+                        tlp.topMargin = dp(12);
+                        trailer.setLayoutParams(tlp);
+                        String tu = e.meta.trailerUrl;
+                        trailer.setOnClickListener(v -> startActivity(
+                                new Intent(Intent.ACTION_VIEW, Uri.parse(tu))));
+                        col.addView(trailer);
+                    }
                 }
                 col.addView(label(e.path + (e.size > 0 ? "  ·  " + humanSize(e.size) : "")
                         + (e.meta != null && !e.meta.source.isEmpty() ? "  ·  Metadata: " + e.meta.source : "")
                         + (store.saveToShare() ? "  ·  Saved on share: " + ShareMeta.metadataFile(e.path) : ""), 12, MUTED, false));
 
+                // Gallery strip: every screenshot/still/extra promo image.
+                List<String> gallery = new ArrayList<>();
+                if (!e.shareImageFile.isEmpty()) gallery.add(e.shareImageFile);
+                if (!e.shareBackdropFile.isEmpty() && !gallery.contains(e.shareBackdropFile)) gallery.add(e.shareBackdropFile);
+                if (!e.shareBannerFile.isEmpty()) gallery.add(e.shareBannerFile);
+                for (String g : e.shareGalleryFiles) if (g != null && !g.isEmpty()) gallery.add(g);
+                if (gallery.size() > 1) {
+                    TextView gh = label("Gallery (" + gallery.size() + ")", 16, TEXT, true);
+                    gh.setPadding(0, dp(16), 0, dp(8));
+                    col.addView(gh);
+                    LinearLayout grow = new LinearLayout(this);
+                    grow.setOrientation(LinearLayout.HORIZONTAL);
+                    for (String rel : gallery) {
+                        ImageView gv = new ImageView(this);
+                        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(150), dp(100));
+                        glp.rightMargin = dp(8);
+                        gv.setLayoutParams(glp);
+                        gv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        gv.setOnClickListener(v -> showFullscreenImage(rel, e));
+                        grow.addView(gv);
+                        loadShareImage(rel, gv, 500);
+                    }
+                    android.widget.HorizontalScrollView gsv = new android.widget.HorizontalScrollView(this);
+                    gsv.addView(grow);
+                    col.addView(gsv);
+                }
+
+                // Cast / performer row with names.
                 if (e.sharePerformerFiles != null && !e.sharePerformerFiles.isEmpty()) {
+                    TextView ch = label("Cast", 16, TEXT, true);
+                    ch.setPadding(0, dp(16), 0, dp(8));
+                    col.addView(ch);
                     LinearLayout prow = new LinearLayout(this);
                     prow.setOrientation(LinearLayout.HORIZONTAL);
-                    prow.setPadding(0, dp(12), 0, 0);
-                    for (String rel : e.sharePerformerFiles) {
+                    for (int i = 0; i < e.sharePerformerFiles.size(); i++) {
+                        String rel = e.sharePerformerFiles.get(i);
                         if (rel == null || rel.isEmpty()) continue;
+                        LinearLayout cell = new LinearLayout(this);
+                        cell.setOrientation(LinearLayout.VERTICAL);
+                        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(84), -2);
+                        clp.rightMargin = dp(8);
+                        cell.setLayoutParams(clp);
                         ImageView pv = new ImageView(this);
                         pv.setLayoutParams(new LinearLayout.LayoutParams(dp(84), dp(112)));
                         pv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                        pv.setPadding(0, 0, dp(8), 0);
-                        prow.addView(pv);
-                        bg(() -> {
-                            byte[] data = ShareMeta.loadImage(smb, rel);
-                            if (data == null) return;
-                            Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length);
-                            if (b != null) onUi(() -> pv.setImageBitmap(scaleDown(b, 300)));
-                        });
+                        pv.setOnClickListener(v -> showFullscreenImage(rel, e));
+                        cell.addView(pv);
+                        loadShareImage(rel, pv, 300);
+                        String nm = e.meta != null && i < e.meta.castNames.size() ? e.meta.castNames.get(i) : "";
+                        if (!nm.isEmpty()) {
+                            TextView nv = label(nm, 11, MUTED, false);
+                            nv.setMaxLines(2);
+                            cell.addView(nv);
+                        }
+                        prow.addView(cell);
                     }
                     android.widget.HorizontalScrollView phsv = new android.widget.HorizontalScrollView(this);
                     phsv.addView(prow);
@@ -1001,6 +1262,36 @@ public class MainActivity extends Activity {
                 dlg.show();
             });
         });
+    }
+
+    void addMetaLine(LinearLayout col, String labelText, String value) {
+        if (value == null || value.isEmpty()) return;
+        TextView tv = label(labelText + ":  " + value, 14, MUTED, false);
+        tv.setPadding(0, dp(4), 0, 0);
+        col.addView(tv);
+    }
+
+    /** Load a share-saved promo image into a view (SMB, memory cache only). */
+    void loadShareImage(String rel, ImageView view, int maxDim) {
+        if (rel == null || rel.isEmpty() || smb == null) return;
+        bg(() -> {
+            byte[] data = ShareMeta.loadImage(smb, rel);
+            if (data == null) return;
+            Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length);
+            if (b != null) onUi(() -> view.setImageBitmap(scaleDown(b, maxDim)));
+        });
+    }
+
+    void showFullscreenImage(String rel, Smb.Entry e) {
+        if (rel == null || rel.isEmpty()) return;
+        ImageView img = new ImageView(this);
+        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setBackgroundColor(Color.BLACK);
+        img.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
+        AlertDialog dlg = new AlertDialog.Builder(this).setView(img).create();
+        img.setOnClickListener(v -> dlg.dismiss());
+        loadShareImage(rel, img, 2048);
+        dlg.show();
     }
 
     String humanSize(long n) {
@@ -1258,11 +1549,12 @@ public class MainActivity extends Activity {
         meta.setTextColor(TEXT); meta.setChecked(store.metadataEnabled());
         col.addView(meta);
         CheckBox saveShare = new CheckBox(this);
-        saveShare.setText("Save metadata & posters to the SMB share (.atlas-media/)");
+        saveShare.setText("Save all metadata & promo images to the SMB share (.atlas-media/)");
         saveShare.setTextColor(TEXT); saveShare.setChecked(store.saveToShare());
         col.addView(saveShare);
-        col.addView(label("Posters, album art, backdrops, metadata and resume positions "
-                + "are downloaded to .atlas-media/ on the share and loaded from there — "
+        col.addView(label("All promotional content — posters, backdrops, banners, logos, "
+                + "screenshots, cast photos, studio logos, album art, metadata and resume — "
+                + "is downloaded to .atlas-media/ on the share and loaded from there — "
                 + "not cached on this device. Off = this session only.", 13, MUTED, false));
         CheckBox adult = new CheckBox(this);
         adult.setText("Adult library (metadata/posters)");

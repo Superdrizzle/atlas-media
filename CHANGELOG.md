@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.0.3
+- Use ALL promotional images/content from the metadata APIs (adult, movies,
+  TV, music): posters, backdrops, banners, title logos, screenshots/stills,
+  cast/performer headshots, studio/network logos, trailer links, tagline,
+  release date, runtime, studio/network, cast, crew, tags, ratings
+- Everything downloads to `.atlas-media/` on the SMB share (new `banners/`,
+  `logos/`, `studio-logos/`, `gallery/` folders; schema 2 JSON) and loads
+  SMB-first, never refetched; older saved metadata is upgraded once
+- Display: poster-card badges/icons (rating/year/rated, genre, studio logo),
+  folder images from best promo art or children promo collage, detail hero
+  backdrop + logo, fullscreen gallery strip, named cast row, all text fields
+
 ## v1.0.2
 - Persistent login: log in once and stay logged in — auto-connects the last
   share on launch (3 retries, reconnect on dropped session), login screen
