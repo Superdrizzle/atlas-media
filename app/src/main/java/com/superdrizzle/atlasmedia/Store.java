@@ -34,8 +34,9 @@ public final class Store {
     public void setSort(String s) { prefs.edit().putString("sort", s).apply(); }
     public boolean metadataEnabled() { return prefs.getBoolean("metadata", true); }
     public void setMetadataEnabled(boolean v) { prefs.edit().putBoolean("metadata", v).apply(); }
-    /** Save metadata/posters/art to .atlas-media/ on the SMB share (default on).
-     *  Off = session memory only; nothing is cached on the device either way. */
+    /** Save metadata/posters/art as sidecars in the content folder on the
+     *  SMB share (default on). Off = session memory only; nothing is
+     *  cached on the device either way. */
     public boolean saveToShare() { return prefs.getBoolean("save_to_share", true); }
     public void setSaveToShare(boolean v) { prefs.edit().putBoolean("save_to_share", v).apply(); }
 
@@ -103,8 +104,16 @@ public final class Store {
     /** Log out: stop auto-connecting (saved share stays prefilled for next login). */
     public void logout() { setLoggedIn(false); }
 
-    // Resume positions are metadata: they live in .atlas-media/ on the share
-    // (see ShareMeta), never in device preferences.
+    // Resume positions are metadata: they live in the sidecar JSON beside
+    // the content on the share (see ShareMeta), never in device preferences.
+
+    // ---- media scan resume state (queue + counters; metadata itself is
+    // on the share as sidecars, this only lets a scan resume) ----
+    public String scanState() { return prefs.getString("scan_state", ""); }
+    public void setScanState(String json) {
+        prefs.edit().putString("scan_state", json == null ? "" : json).commit();
+    }
+    public void clearScanState() { prefs.edit().remove("scan_state").commit(); }
 
     // ---- AES-GCM via AndroidKeyStore ----
     private SecretKey key() throws Exception {

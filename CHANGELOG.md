@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+- Metadata layout: sidecars directly in the folder of the content, not
+  central `.atlas-media/` — `<name>.atlas.json`, `<name>-poster.jpg`,
+  `-backdrop/-banner/-logo/-gallery-NN/-cast-NN` beside files;
+  `folder.atlas.json` + `poster.jpg`/`backdrop.jpg`/`logo.png` inside
+  folders; adult Studio/Scene libraries get `studio.json`, poster/
+  backdrop/banner/logo/`studio-logo.png` in the studio folder and scene
+  photos + meta text in the studio/scene folder with the movies
+- Legacy `.atlas-media/` metadata is read as fallback and migrated/copied
+  to sidecars on first load; new writes sidecar-only; sidecars hidden
+  from the grid; read-only share message updated
+- **Scan media**: scan current folder or whole share recursively with
+  progress bar (scanned/total, current file/folder, posters/metadata
+  saved), cancel, background continue (hide panel, keep browsing), and
+  resume from saved progress after cancel/interruption
+
 ## v1.0.3
 - Use ALL promotional images/content from the metadata APIs (adult, movies,
   TV, music): posters, backdrops, banners, title logos, screenshots/stills,

@@ -105,6 +105,7 @@ public final class Smb {
             for (SmbFile k : kids) {
                 String name = trimSlash(k.getName());
                 if (name.isEmpty() || name.startsWith(".")) continue;
+                if (ShareMeta.isSidecarFile(name)) continue; // metadata sidecars beside content
                 Entry e = new Entry();
                 e.name = name;
                 e.url = k.getURL().toString();
@@ -144,7 +145,7 @@ public final class Smb {
         return null;
     }
 
-    /** URL for a share-relative path such as .atlas-media/metadata/<key>.json. */
+    /** URL for a share-relative path such as Adult/Studio/Scene-poster.jpg. */
     public String shareUrl(String relPath) {
         return rootUrl() + encodePath(relPath.replaceAll("^/+", ""));
     }

@@ -58,15 +58,18 @@ folders as poster collages.
   MKV/MP4/TS with H.264/HEVC/VP9/AV1 where the device supports it;
   external-player option remains for unsupported codecs.
 - **In-app update check** against GitHub releases.
-- **Metadata lives on the share, not the device** — posters, backdrops,
-  album art, thumbnails, per-item metadata JSON and resume positions are
-  downloaded/saved to `.atlas-media/` at the share root
-  (`metadata/`, `posters/`, `backdrops/`, `banners/`, `logos/`, `studio-logos/`, `gallery/`, `album-art/`, `thumbnails/`, `performers/`,
-  keyed by a hash of the share-relative path) and loaded from there first,
-  so every device sees the same library. Adult metadata uses the same
-  layout. The device keeps only a transient in-memory image cache; the old
-  on-device cache is cleared on upgrade. Settings toggle (default on) can
-  turn share-saving off (session-only). A read-only share shows one clear
+- **Scan media** — **Scan media** button scans the current folder or the
+  whole share recursively in the background (keep browsing, or hide the
+  progress panel): progress bar with scanned/total, current file/folder,
+  posters/metadata saved counts, **Cancel**, and **Resume** — progress is
+  saved, so a cancelled/interrupted scan resumes where it left off.
+- **Metadata lives in the content folder, not the device** — posters,
+  backdrops, banners, logos, gallery/cast photos, album art, thumbnails,
+  metadata JSON and resume positions are saved as **sidecars directly in
+  the folder of the content** on the share and loaded from there first, so
+  every device sees the same library. The device keeps only a transient
+  in-memory image cache. Settings toggle (default on) can turn
+  share-saving off (session-only). A read-only share shows one clear
   message and keeps posters for the session only — nothing falls back to
   device storage.
 
@@ -85,15 +88,26 @@ path looks like an adult library (`Adult/`, `XXX/`, `NSFW/`…).
 
 ## Where metadata is saved
 
-On the SMB share itself, under `.atlas-media/` at the share root — never in
-the app's device cache. Each item/folder gets one JSON file in
-`.atlas-media/metadata/`; downloaded posters go to `posters/`, backdrops to
-`backdrops/`, music covers to `album-art/`, photo thumbnails / video
-frames / folder collages to `thumbnails/`, cast/performer images to
-`performers/`, banners to `banners/`, title logos to `logos/`,
-studio/network logos to `studio-logos/`, and screenshots/stills/extra
-promo art to `gallery/`. Saved images are loaded from the share and never refetched. Writes use a temp file + rename.
-Delete `.atlas-media/` on the share to wipe all saved metadata.
+Directly in the folder of the content on the SMB share — never in the
+app's device cache and no longer in a central folder:
+
+- Movie/scene file `Movies/Film.mkv` → `Movies/Film.atlas.json` (metadata
+  text), `Film-poster.jpg`, `Film-backdrop.jpg`, `Film-banner.jpg`,
+  `Film-logo.png`, `Film-gallery-01.jpg` …, `Film-cast-01.jpg` …
+- Folder `Movies/Film (1999)/` → `folder.atlas.json`, `poster.jpg`,
+  `backdrop.jpg`, `banner.jpg`, `logo.png`, `gallery-01.jpg` …,
+  `cast-01.jpg` … inside that folder.
+- Adult libraries organized by studio then scene: `Adult/<Studio>/`
+  gets `studio.json`, `poster.jpg`, `backdrop.jpg`, `banner.jpg`,
+  `logo.png`, `studio-logo.png`; each scene folder/file gets its own
+  sidecars (`folder.atlas.json`/`Scene.atlas.json`, `Scene-poster.jpg`,
+  gallery/cast photos) **in the studio/scene folder, with the movies**.
+
+Sidecar files are hidden from the poster wall. Saved images load from the
+share and are never refetched; writes use a temp file + rename. Metadata
+saved by older versions under `.atlas-media/` at the share root is read
+as a fallback and migrated/copied beside the content on first load; new
+writes are sidecar-only.
 
 ## Build
 

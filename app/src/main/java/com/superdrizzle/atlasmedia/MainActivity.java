@@ -90,6 +90,15 @@ public class MainActivity extends Activity {
     boolean reconnecting = false;
     final java.util.Set<String> metaAttempted = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     final java.util.Set<String> promoAttempted = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    // ---- media scan (background, resumable) ----
+    final ExecutorService scanIo = Executors.newSingleThreadExecutor();
+    volatile boolean scanRunning = false, scanCancel = false;
+    volatile int scanTotal = 0, scanDone = 0, scanPosters = 0, scanMeta = 0;
+    volatile String scanCurrent = "", scanRootLabel = "", scanStatus = "";
+    volatile boolean scanPanelHidden = false;
+    LinearLayout scanPanel;
+    ProgressBar scanBar;
+    TextView scanText;
     MediaPlayer audioPlayer;
     ExoPlayer exoPlayer;
     PlayerView videoView;
@@ -209,7 +218,7 @@ public class MainActivity extends Activity {
         col.addView(label("Adult metadata databases", 15, TEXT, true));
         col.addView(label("Works without a key (Eporner search). ThePornDB/StashDB need your "
                 + "own personal key — publisher keys can't be built into the app. "
-                + "Posters/performer images are saved to .atlas-media/ on your share.", 13, MUTED, false));
+                + "Posters/performer images are saved beside your content, in its folder on the share.", 13, MUTED, false));
         col.addView(tpdb);
         LinearLayout r1 = new LinearLayout(this);
         Button getTpdb = btn("Get ThePornDB key", false);
@@ -381,7 +390,13 @@ public class MainActivity extends Activity {
         top.setPadding(dp(16), dp(14), dp(16), dp(6));
         titleView = label("Atlas Media", 22, TEXT, true);
         top.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+        Button scan = btn("Scan media", false);
+        scan.setOnClickListener(v -> showScanOptions());
+        top.addView(scan);
         Button settings = btn("⚙", false);
+        LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(-2, -2);
+        setLp.leftMargin = dp(8);
+        settings.setLayoutParams(setLp);
         settings.setOnClickListener(v -> showSettings());
         top.addView(settings);
         Button disc = btn("Log out", false);
@@ -430,6 +445,10 @@ public class MainActivity extends Activity {
         statusView = label("", 14, MUTED, false);
         statusView.setPadding(dp(16), 0, dp(16), dp(6));
         browsePane.addView(statusView);
+
+        buildScanPanel();
+        browsePane.addView(scanPanel);
+        refreshScanPanel();
 
         grid = new GridView(this);
         grid.setNumColumns(tablet() ? 5 : 3);
@@ -760,7 +779,7 @@ public class MainActivity extends Activity {
         } catch (Exception ex) { return null; }
     }
 
-    /** Save artwork (JPEG) + metadata JSON to .atlas-media/ on the share. */
+    /** Save artwork (JPEG) + metadata JSON beside the content on the share. */
     void saveArtworkToShare(Smb.Entry e, Bitmap b, boolean thumbnail) {
         if (!store.saveToShare() || smb == null) return;
         // Internet posters are saved as their original downloaded bytes in
@@ -785,7 +804,7 @@ public class MainActivity extends Activity {
         if (shareWriteWarned) return;
         shareWriteWarned = true;
         onUi(() -> toast("This share is read-only, so Atlas Media can't save metadata "
-                + "to .atlas-media/ on it. Posters show for this session only — "
+                + "sidecars beside your content. Posters show for this session only — "
                 + "nothing is saved on your device. Make the share writable to keep them."));
     }
 
@@ -879,7 +898,7 @@ public class MainActivity extends Activity {
 
     /**
      * Download a poster/backdrop picture and save the original bytes to
-     * .atlas-media/posters|album-art|backdrops/ on the share, then update
+     * a sidecar picture beside the content on the share, then update
      * the item JSON. Returns the decoded bitmap for display either way.
      */
     Bitmap downloadAndSaveToShare(Smb.Entry e, String url, boolean backdrop) {
@@ -944,8 +963,8 @@ public class MainActivity extends Activity {
         if (!ShareMeta.save(smb, e)) warnReadOnlyOnce();
     }
 
-    /** Download one promo picture, save original bytes to its .atlas-media
-     *  folder, return the share-relative file ("" on failure/read-only). */
+    /** Download one promo picture, save original bytes beside the content,
+     *  return the share-relative file ("" on failure/read-only). */
     String downloadPromoFile(Smb.Entry e, String url, String kind) {
         if (url == null || url.isEmpty()) return "";
         try {
@@ -976,7 +995,7 @@ public class MainActivity extends Activity {
         } catch (Exception ex) { return ""; }
     }
 
-    /** Download performer images once, save to .atlas-media/performers/ on the
+    /** Download performer images once, save beside the content on the
      *  share; already-saved files are never refetched. */
     void downloadPerformerImages(Smb.Entry e) {
         if (e.meta == null || e.meta.performerImageUrls.isEmpty()) return;
@@ -1091,6 +1110,237 @@ public class MainActivity extends Activity {
         finally { try { r.release(); } catch (Exception ignored) {} }
     }
 
+
+    // ---------- scan media ----------
+    /** Scan options: current folder (recursive), whole share, resume. */
+    void showScanOptions() {
+        if (smb == null) { toast("Connect to a share first."); return; }
+        java.util.List<String> opts = new ArrayList<>();
+        java.util.List<Runnable> acts = new ArrayList<>();
+        if (scanRunning) {
+            opts.add("Show scan progress (" + scanDone + "/" + scanTotal + ")");
+            acts.add(() -> { scanPanelHidden = false; if (scanPanel != null) scanPanel.setVisibility(View.VISIBLE); refreshScanPanel(); });
+            opts.add("Cancel scan");
+            acts.add(() -> { scanCancel = true; toast("Cancelling scan… progress is saved to resume."); });
+        } else {
+            String folder = curPath.isEmpty() ? "whole share" : curPath;
+            opts.add("Scan current folder: " + folder + " (recursive)");
+            acts.add(() -> startScan(curUrl, curPath, folder, null));
+            if (!curPath.isEmpty()) {
+                opts.add("Scan whole share (recursive)");
+                acts.add(() -> startScan(smb.rootUrl(), "", "whole share", null));
+            }
+            JSONObject saved = savedScanState();
+            if (saved != null) {
+                opts.add("Resume scan: " + saved.optString("rootLabel", "share")
+                        + " (" + saved.optInt("done") + "/" + saved.optInt("total") + ")");
+                acts.add(() -> resumeScan(saved));
+                opts.add("Discard saved scan progress");
+                acts.add(() -> { store.clearScanState(); toast("Saved scan progress discarded."); });
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Scan media — posters & metadata beside content")
+                .setItems(opts.toArray(new String[0]), (d, i) -> acts.get(i).run())
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    void buildScanPanel() {
+        scanPanel = new LinearLayout(this);
+        scanPanel.setOrientation(LinearLayout.VERTICAL);
+        scanPanel.setPadding(dp(16), dp(8), dp(16), dp(8));
+        scanPanel.setBackgroundColor(PANEL);
+        scanText = label("", 13, TEXT, false);
+        scanPanel.addView(scanText);
+        scanBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        scanBar.setMax(1); scanBar.setProgress(0);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+        blp.topMargin = dp(6); blp.bottomMargin = dp(6);
+        scanBar.setLayoutParams(blp);
+        scanPanel.addView(scanBar);
+        LinearLayout row = new LinearLayout(this);
+        Button cancel = btn("Cancel scan", false);
+        cancel.setOnClickListener(v -> {
+            if (scanRunning) { scanCancel = true; toast("Cancelling… progress saved, resume anytime."); }
+            else { scanStatus = ""; store.clearScanState(); refreshScanPanel(); }
+        });
+        row.addView(cancel, new LinearLayout.LayoutParams(0, -2, 1));
+        Button hide = btn("Hide (keeps scanning)", false);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, -2, 1);
+        hlp.leftMargin = dp(8);
+        hide.setLayoutParams(hlp);
+        hide.setOnClickListener(v -> { scanPanelHidden = true; scanPanel.setVisibility(View.GONE); toast("Scan continues in background — Scan media shows progress."); });
+        row.addView(hide);
+        scanPanel.addView(row);
+        scanPanel.setVisibility(View.GONE);
+    }
+
+    void refreshScanPanel() {
+        if (scanPanel == null || scanText == null) return;
+        if (!scanRunning && scanStatus.isEmpty()) { scanPanel.setVisibility(View.GONE); return; }
+        if (scanPanelHidden && scanRunning) { scanPanel.setVisibility(View.GONE); return; }
+        scanPanel.setVisibility(View.VISIBLE);
+        scanBar.setMax(Math.max(1, scanTotal));
+        scanBar.setProgress(Math.min(scanDone, Math.max(1, scanTotal)));
+        String head = scanRunning
+                ? "Scanning " + scanRootLabel + ": " + scanDone + "/" + scanTotal
+                  + "  ·  posters saved " + scanPosters + "  ·  metadata saved " + scanMeta
+                : scanStatus;
+        scanText.setText(head + (scanCurrent.isEmpty() ? "" : "\n" + scanCurrent));
+    }
+
+    JSONObject savedScanState() {
+        try {
+            String s = store.scanState();
+            if (s == null || s.isEmpty()) return null;
+            JSONObject o = new JSONObject(s);
+            return o.optJSONArray("queue") != null && o.optJSONArray("queue").length() > 0 ? o : null;
+        } catch (Exception e) { return null; }
+    }
+
+    void persistScanState(List<Smb.Entry> queue, int fromIndex) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("rootLabel", scanRootLabel);
+            o.put("total", scanTotal); o.put("done", scanDone);
+            o.put("posters", scanPosters); o.put("metadata", scanMeta);
+            org.json.JSONArray q = new org.json.JSONArray();
+            for (int i = fromIndex; i < queue.size(); i++) {
+                Smb.Entry e = queue.get(i);
+                JSONObject x = new JSONObject();
+                x.put("name", e.name); x.put("path", e.path);
+                x.put("url", e.url); x.put("dir", e.dir);
+                q.put(x);
+            }
+            o.put("queue", q);
+            store.setScanState(o.toString());
+        } catch (Exception ignored) {}
+    }
+
+    void resumeScan(JSONObject saved) {
+        try {
+            List<Smb.Entry> queue = new ArrayList<>();
+            org.json.JSONArray q = saved.optJSONArray("queue");
+            for (int i = 0; i < q.length(); i++) {
+                JSONObject x = q.getJSONObject(i);
+                Smb.Entry e = new Smb.Entry();
+                e.name = x.optString("name"); e.path = x.optString("path");
+                e.url = x.optString("url"); e.dir = x.optBoolean("dir");
+                String parent = e.path.contains("/")
+                        ? e.path.substring(0, e.path.lastIndexOf('/')) : "";
+                e.parsed = Parser.parse(e.name, parent, store.adultEnabled());
+                if (e.dir) {
+                    Parser.Kind fk = Parser.folderKind(e.name, parent, store.adultEnabled());
+                    e.parsed.kind = fk == Parser.Kind.FOLDER ? Parser.Kind.FOLDER : fk;
+                }
+                queue.add(e);
+            }
+            scanTotal = saved.optInt("total", queue.size());
+            scanDone = saved.optInt("done", 0);
+            scanPosters = saved.optInt("posters", 0);
+            scanMeta = saved.optInt("metadata", 0);
+            startScan(null, null, saved.optString("rootLabel", "share"), queue);
+        } catch (Exception e) {
+            toast("Couldn't resume scan: " + friendly(e));
+        }
+    }
+
+    /** Background scan: count first (scanned/total), then fetch/save
+     *  metadata + posters as sidecars beside each item. Runs on its own
+     *  thread — browsing continues; progress persists for resume. */
+    void startScan(String rootUrl, String rootPath, String rootLabel, List<Smb.Entry> resumeQueue) {
+        if (scanRunning) { toast("A scan is already running."); return; }
+        if (!store.saveToShare())
+            toast("Share-saving is off in Settings — scan will fetch but not save sidecars.");
+        scanRunning = true; scanCancel = false; scanPanelHidden = false;
+        scanRootLabel = rootLabel; scanStatus = "";
+        if (resumeQueue == null) { scanTotal = 0; scanDone = 0; scanPosters = 0; scanMeta = 0; }
+        scanCurrent = resumeQueue == null ? "Counting media…" : "Resuming…";
+        if (scanPanel != null) scanPanel.setVisibility(View.VISIBLE);
+        refreshScanPanel();
+        final Smb scanSmb = smb;
+        scanIo.execute(() -> {
+            List<Smb.Entry> queue = resumeQueue;
+            try {
+                if (queue == null) {
+                    queue = new ArrayList<>();
+                    crawlForScan(scanSmb, rootUrl, rootPath, queue, new java.util.HashSet<>(), 0);
+                    scanTotal = queue.size();
+                    persistScanState(queue, 0);
+                }
+                for (int i = 0; i < queue.size(); i++) {
+                    if (scanCancel) {
+                        persistScanState(queue, i);
+                        scanStatus = "Scan paused at " + scanDone + "/" + scanTotal
+                                + " — resume from Scan media.";
+                        break;
+                    }
+                    Smb.Entry e = queue.get(i);
+                    scanCurrent = e.path;
+                    onUi(this::refreshScanPanel);
+                    scanOne(e);
+                    scanDone++;
+                    if (scanDone % 10 == 0) persistScanState(queue, i + 1);
+                    onUi(this::refreshScanPanel);
+                }
+                if (!scanCancel) {
+                    store.clearScanState();
+                    scanStatus = "Scan complete: " + scanDone + "/" + scanTotal
+                            + "  ·  posters saved " + scanPosters
+                            + "  ·  metadata saved " + scanMeta;
+                    scanCurrent = "";
+                    onUi(() -> { toast(scanStatus); loadFolder(); });
+                }
+            } catch (Exception ex) {
+                if (queue != null) persistScanState(queue, Math.min(scanDone, queue.size()));
+                scanStatus = "Scan stopped: " + friendly(ex) + " — resume from Scan media.";
+                onUi(() -> toast(scanStatus));
+            } finally {
+                scanRunning = false; scanPanelHidden = false;
+                onUi(this::refreshScanPanel);
+            }
+        });
+    }
+
+    void crawlForScan(Smb s, String url, String path, List<Smb.Entry> out,
+                      java.util.Set<String> visited, int depth) throws Exception {
+        if (scanCancel || depth > 16 || !visited.add(path)) return;
+        List<Smb.Entry> kids = s.list(url, path, store.adultEnabled());
+        sortEntries(kids);
+        for (Smb.Entry e : kids) {
+            if (scanCancel) return;
+            if (!store.adultEnabled() && isAdultPath(e.path)) continue; // adult off: skip subtree
+            if (e.dir) {
+                out.add(e);
+                scanCurrent = "Counting: " + e.path;
+                onUi(this::refreshScanPanel);
+                crawlForScan(s, e.url, e.path, out, visited, depth + 1);
+            } else if (Parser.isVideo(e.name) || Parser.isAudio(e.name) || Parser.isImage(e.name)) {
+                out.add(e);
+            }
+            scanTotal = out.size();
+        }
+    }
+
+    boolean isAdultPath(String path) {
+        String p = ("/" + (path == null ? "" : path) + "/").toLowerCase(Locale.ROOT);
+        return p.contains("/adult/") || p.contains("/xxx/") || p.contains("/nsfw/")
+                || p.contains("/porn/") || p.contains("/erotic/") || p.contains("/18+/");
+    }
+
+    void scanOne(Smb.Entry e) {
+        try {
+            if (store.saveToShare()) ShareMeta.load(smb, e); // sidecar/legacy migration
+            if (store.metadataEnabled() && e.parsed.kind != Parser.Kind.PHOTO) ensureMeta(e);
+            Bitmap b = fetchPoster(e); // poster + all promo, saved beside content
+            if (e.meta != null && e.meta.found()) downloadAllPromo(e);
+            if (store.saveToShare() && smb != null) ShareMeta.save(smb, e);
+            if (b != null && e.shareImageFile != null && !e.shareImageFile.isEmpty()) scanPosters++;
+            if (e.shareMetaFetched || (e.meta != null && e.meta.found())) scanMeta++;
+        } catch (Exception ignored) {}
+    }
+
     // ---------- detail / play ----------
     void showDetail(Smb.Entry e) {
         bg(() -> {
@@ -1174,7 +1424,7 @@ public class MainActivity extends Activity {
                 }
                 col.addView(label(e.path + (e.size > 0 ? "  ·  " + humanSize(e.size) : "")
                         + (e.meta != null && !e.meta.source.isEmpty() ? "  ·  Metadata: " + e.meta.source : "")
-                        + (store.saveToShare() ? "  ·  Saved on share: " + ShareMeta.metadataFile(e.path) : ""), 12, MUTED, false));
+                        + (store.saveToShare() ? "  ·  Saved on share: " + ShareMeta.metadataFile(e) : ""), 12, MUTED, false));
 
                 // Gallery strip: every screenshot/still/extra promo image.
                 List<String> gallery = new ArrayList<>();
@@ -1489,7 +1739,7 @@ public class MainActivity extends Activity {
         img.setOnClickListener(v -> { showBrowse(); applyFilter(); });
     }
 
-    /** Resume position is metadata: saved in .atlas-media/ on the share. */
+    /** Resume position is metadata: saved in the sidecar JSON beside the content. */
     void saveResume(Smb.Entry e, long posMs) {
         if (e == null) return;
         e.resumeMs = posMs;
@@ -1549,12 +1799,12 @@ public class MainActivity extends Activity {
         meta.setTextColor(TEXT); meta.setChecked(store.metadataEnabled());
         col.addView(meta);
         CheckBox saveShare = new CheckBox(this);
-        saveShare.setText("Save all metadata & promo images to the SMB share (.atlas-media/)");
+        saveShare.setText("Save metadata & promo images beside content on the SMB share");
         saveShare.setTextColor(TEXT); saveShare.setChecked(store.saveToShare());
         col.addView(saveShare);
         col.addView(label("All promotional content — posters, backdrops, banners, logos, "
                 + "screenshots, cast photos, studio logos, album art, metadata and resume — "
-                + "is downloaded to .atlas-media/ on the share and loaded from there — "
+                + "is downloaded beside the content in its folder on the share and loaded from there — "
                 + "not cached on this device. Off = this session only.", 13, MUTED, false));
         CheckBox adult = new CheckBox(this);
         adult.setText("Adult library (metadata/posters)");

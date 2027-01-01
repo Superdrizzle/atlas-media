@@ -41,7 +41,7 @@ public class MetaTest {
         Smb.Entry e = new Smb.Entry();
         e.path = "Adult/Scene.mp4"; e.name = "Scene.mp4";
         e.parsed = new Parser.Parsed(); e.parsed.kind = Parser.Kind.ADULT;
-        assertTrue(ShareMeta.performerFile(e, 0, "jpg").startsWith(".atlas-media/performers/"));
-        assertTrue(ShareMeta.performerFile(e, 1, "png").endsWith("-1.png"));
+        assertEquals("Adult/Scene-cast-01.jpg", ShareMeta.performerFile(e, 0, "jpg"));
+        assertEquals("Adult/Scene-cast-02.png", ShareMeta.performerFile(e, 1, "png"));
     }
 }
