@@ -264,8 +264,8 @@ public final class Meta {
                     JSONObject caa = getJson("https://coverartarchive.org/release/" + mbid,
                             "AtlasMedia/1.0.3 (https://github.com/Superdrizzle/atlas-media)");
                     JSONArray images = caa.optJSONArray("images");
-                    if (images != null) for (int i = 0; i < images.length(); i++) {
-                        JSONObject im = images.optJSONObject(i);
+                    if (images != null) for (int ci = 0; ci < images.length(); ci++) {
+                        JSONObject im = images.optJSONObject(ci);
                         if (im == null) continue;
                         String full = im.optString("image", "");
                         if (im.optBoolean("front") && !full.isEmpty()) inf.posterUrl = full;
